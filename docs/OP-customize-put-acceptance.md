@@ -145,20 +145,33 @@ LAS-22（mixId32 `2112173638` = `0x7DE53646`）用的是 **`Laser Heatsink (Blas
 | **Improved Heatcapacity** | **`968619308`** | 本次注入用的就是它（用户口中的"Extended"：更长持续射击 / 更慢过热） |
 | Improved Cooldown | `2276900410` | 另一种取舍 |
 
-⚠ **LAS-22 没有 Extended、也没有 Rapid** —— 那是 `Laser Heatsink (Charge)` 族的选项
-（`Extended 1450370231` / `Rapid 1023838150`），属**另一把武器**的散热器，注进 LAS-22 属非法组合。
-本清单早前版本用的 `1023838150` 就是这个错配，已更正为 `968619308`。
+⚠ **族归属尚未定论**：早前"LAS-22 只能装 (Blaster) 族"的说法**可能过强** ——
+`generated_entities` 里存在武器默认配装记录，且已见到
+`5:(Charge). Extended Heatsink` 与 `5:(Blaster). Improved Heatcapacity` 两种写法并存
+（即散热器族**不一定被激光核心锁死**）。
+因此 `Extended（1450370231，(Charge) 族）` 对 LAS-22 是否合法，**要以游戏内菜单实际显示为准**（见附记 G）。
+本清单早前版本用 `1023838150`（(Charge).Rapid）已改为 `968619308`（(Blaster).ImpHeatcap）——
+这是"当前可确认属于该族"的选项，不代表其它族不可用。
 
 ## 附记 F：本次的预测与判据（可判别真假）
 
-已知：LAS-22 现在装 `(Blaster).Standard`，面板 **004**；FIRE LIMIT = `ceil(capacity / TempGain)`，
-Standard 的 `ceil(100 / 25) = 4` ✓。除 Standard 外还有两块热 delta 未归属：**TempGain 14.5** 与 **TempGain 50**。
+已知：LAS-22 现在装 `(Blaster).Standard`，面板 **004**；FIRE LIMIT = `ceil(capacity / heat_per_s)`，
+Standard 的 `ceil(100 / 25.0) = 4` ✓。三块热参数（离线 `entity_deltas` 直读）：
+
+| 块 | spares | heat/s | cool/s | shot | capacity | f5 | f6 |
+|---|---|---|---|---|---|---|---|
+| @0x2AD38 | 5/5 | **15.0** | 7.5 | 2.0 | 100 | 300 | 500 |
+| @0x2AE92 | 9/9 | **50.0** | 15.0 | 2.0 | 100 | 200 | 50 |
+| @0x2AFF0 | 6/6 | **25.0** | 15.0 | 2.0 | 100 | 300 | 100 |
+
+（`ceil(100/25)=4` 对上 004、`ceil(100/50)=2` 对上 002，两块自洽；`ceil(100/15)=6.67→7`。）
 
 | 注入 `968619308`（ImpHeatcap）后显示 | 含义 |
 |---|---|
-| **007** | ImpHeatcap = TempGain **14.5** 那块 ⇒ 公式与归属都成立 |
-| **002** | ImpHeatcap = TempGain **50** 那块 ⇒ 归属反了 |
-| 其它值 | 三块热 delta 不属于 (Blaster) 族 ⇒ 公式或归属需重来（先别改数据结论，报回来） |
+| **007** | ImpHeatcap = **heat/s 15.0** 那块 ⇒ 公式与归属都成立 |
+| **002** | ImpHeatcap = **heat/s 50.0** 那块 ⇒ 归属反了 |
+| **004**（没变） | 先查附记 H 第 ② 条：dump 里 `slots[4]` 是否真是 `968619308`。**若是** ⇒ ImpHeatcap 的 heat/s 也是 **25.0**（与 Standard 同值，三块不在同一族）—— 这是有价值的信息，报回来。 |
+| 其它值 | 三块热参数不属于该族 ⇒ 公式或归属需重来（先别改数据结论，报回来） |
 
 ## 附记 G：请顺手抄一下游戏里的显示名
 
@@ -169,7 +182,8 @@ Standard 的 `ceil(100 / 25) = 4` ✓。除 Standard 外还有两块热 delta �
 ## 附记 H：证据以文件为准（三条缺一不可）
 
 1. 引擎日志：`CUSTOMIZE plan applied to mixId(s) 2112173638`
-2. **改写后实际发给客户端的响应体**落盘：`%LOCALAPPDATA%\HD2ProxyStudiountime\customize_dump\customize_<时间>_+N.json`
+2. **改写后实际发给客户端的响应体**落盘：`%LOCALAPPDATA%\HD2ProxyStudio
+untime\customize_dump\customize_<时间>_+N.json`
    —— 里面 `mixId32: 2112173638` 那条的 `customizations[0].slots[4]` 必须等于注入值
 3. 客户端是否接受（面板数字变化）
 
