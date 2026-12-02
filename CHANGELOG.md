@@ -13,6 +13,15 @@
   `createIfMissing` 新建一组 `{index: activeIndex, slots: baseSlots}` 再写目标槽。响应侧不受签名影响，
   可用于"改显示/读一个数"的实验（**不持久**：服务端记录不变，重启后回落）。
 - 单测 +2（空预设记录可写 / `createIfMissing: false` 时不凭空建）；全量 **825 passed、GATE=PASS**。
+- 工程产出（本轮实机排查的副产物，都留在产品里）：
+  * **响应体落盘审计** `_dump_customize_body`：改写后**实际发给客户端的 body** 写到
+    `runtime/customize_dump/`。这一条在 LAS-22 排查中起了决定性作用 ——
+    没有它就分不清"没送达"和"送达了但没生效"；
+  * **拒绝全零 `baseSlots` 新建 preset**：记录无 preset 且未给非零 baseSlots 时跳过改写并记日志
+    （防止把某把武器的其它配件槽一起清零）；
+  * **启动审计两行**：`改装显示改写（响应侧）` 与 `改装写入（请求侧 PUT）` 的启用状态，一眼可见；
+  * 文档 `docs/OP-customize-put-acceptance.md` 记录：时序纪律（引擎启动必须晚于 profile mtime）、
+    送达双判据、`GET /config?token=` 读运行时真配置、以及本次定案结论。
 - 规则：纯 bug 修复只动 `alpha.N`：`0.12.0-alpha.1` → **`0.12.0-alpha.2`**。
 
 ## v0.12.0-alpha.1（2026-12-02）— 新能力：**把配件槽写进服务端存档**（请求侧改写 PUT）
