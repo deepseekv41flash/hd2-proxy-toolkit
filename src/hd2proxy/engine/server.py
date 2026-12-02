@@ -67,6 +67,33 @@ def _fix_req_headers(lines, new_len):
 
 
 # ==== Proxy 类（自 M0 legacy_proxy.py 逐字抽取；仅钩子调用点与控制面接入处改动） ====
+def _log_customize_put(spec):
+    """启动/热重载时把「改装写入（请求侧）」的开关状态写进日志。
+
+    为什么必须打：这个能力写的是**服务端存档**，出问题时第一件事就是确认
+    "运行中的引擎到底有没有开这个开关"。只写进 profile 文件不够 ——
+    控制面 `/config` 读的是磁盘文件，不反映已加载的 spec。
+    """
+    if spec is None:
+        return
+    cfg = getattr(spec, "customize_put", None)
+    if not (isinstance(cfg, dict) and cfg.get("enabled")):
+        log("改装写入（请求侧 PUT）：未启用")
+        return
+    parts = []
+    for edit in cfg.get("edits") or []:
+        if not isinstance(edit, dict):
+            continue
+        if edit.get("clearPresets"):
+            parts.append("mixId=%s 清空预设" % edit.get("mixId"))
+            continue
+        slots = ", ".join("槽%s→0x%08X(%s)" % (k, int(v), v)
+                          for k, v in (edit.get("slots") or {}).items())
+        parts.append("mixId=%s %s" % (edit.get("mixId"), slots))
+    log("改装写入（请求侧 PUT）：已启用 %d 条目标 —— %s"
+        % (len(parts), "；".join(parts) or "(空)"), audit=True)
+
+
 def _log_unlock_all(spec):
     """「一键解锁全部物品」的规格日志（启动 / 热重载各打一次，不随请求刷屏）。"""
     inv = getattr(spec, "inventory", None) or {}
@@ -907,6 +934,7 @@ def main(argv=None):
             _catdoc_for_spec = None
         spec = _config.to_engine_spec(profile, _catdoc_for_spec)
         _log_unlock_all(spec)
+        _log_customize_put(spec)
         cfg["host"] = spec.host or cfg["host"]
         if spec.listen_ip:
             cfg["listenIp"] = spec.listen_ip
