@@ -117,6 +117,9 @@ ITEMS_STATE = RUNTIME / "items_inject.json"
 #   -> {items:[{mixId32, modes[4], activeIndex, customizations:[{index, slots[8]}]}]}
 #   slots[i] = 附件 optionId（与 L0 同一 id 空间）；槽下标 = 槽号-1，实测 0=下挂 1=光学 4=弹匣/散热。
 CUSTOMIZE_STATE = RUNTIME / "customize_inject.json"
+# 响应侧改写后**实际发给客户端的 body** 落盘目录（审计用；只信日志行会漏掉
+# "日志说改了、客户端没接受"这种情形）
+CUSTOMIZE_DUMP_DIR = RUNTIME / "customize_dump"
 # DSH-WRITE-CUSTOMIZE-V1：**请求侧**改写 PUT /api/Progression/Items/Customize/v2
 #   （响应侧那个只影响一次读取，实测不生效；这里改的是客户端发出去的那条写请求，
 #     服务端会把我们的值存下来 ⇒ 重启后仍在）

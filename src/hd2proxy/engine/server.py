@@ -188,6 +188,21 @@ class Proxy:
     def _customize_spec(self):
         return self._spec_part("customize")
 
+    def _dump_customize_body(self, body, hits):
+        """把改写后的改装响应体落盘（审计：这是客户端**实际会收到**的字节）。"""
+        try:
+            d = paths.CUSTOMIZE_DUMP_DIR
+            d.mkdir(parents=True, exist_ok=True)
+            raw = body if isinstance(body, (bytes, bytearray)) else bytes(body)
+            if raw[:2] == bytes((0x1F, 0x8B)):
+                raw = httpio.maybe_gunzip(raw, {})[0]
+            stamp = time.strftime("%Y%m%dT%H%M%S")
+            fp = d / ("customize_%s_+%d.json" % (stamp, hits))
+            fp.write_bytes(raw)
+            log("CUSTOMIZE 已发出响应体落盘 → %s（%d B）" % (fp, len(raw)), audit=True)
+        except Exception as e:                    # noqa: BLE001 - 落盘失败不该断请求
+            log("⚠ CUSTOMIZE 响应体落盘失败（继续发送）：%r" % e)
+
     def _customize_put_backup(self, orig_body, info):
         """写前备份：该武器的完整原始记录 + 当时用的缓存快照（JSONL，可据此还原）。
 
@@ -661,6 +676,10 @@ class Proxy:
                         log("CUSTOMIZE REWRITE +%d entry/slot(s)%s"
                             % (cz_hits, " [from gzip]" if was_gz else ""), audit=True)
                         self._note("customize", "+%d entry/slot(s)" % cz_hits)
+                        # 把**实际发给客户端的 body**落盘：日志只说"我改了"，
+                        # 但"客户端到底收到了什么"必须以文件为证（2026-12-02 教训：
+                        # 请求侧那次日志说改了、服务端却拒了）。
+                        self._dump_customize_body(new_body, cz_hits)
 
                 # G2 存档层：身份/目录记录 + Progression 根响应合并
                 # 与上面的「配置驱动改写链」正交：只认精确根路径 `/api/Progression`，

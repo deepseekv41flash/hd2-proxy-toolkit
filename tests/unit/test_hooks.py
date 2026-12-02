@@ -225,3 +225,19 @@ def test_capture_legacy_env(monkeypatch, tmp_path):
 def test_golden_fixture_shape(name):
     g = _golden(name)
     assert "output" in g and "counts" in g
+
+
+def test_rewritten_customize_body_is_dumped(tmp_path, monkeypatch):
+    """★ 审计要求：改写后的响应体必须落盘（日志只说"我改了"，文件才证明客户端收到什么）。"""
+    from hd2proxy.engine import server as srv
+
+    dumpdir = tmp_path / "dump"
+    monkeypatch.setattr(srv.paths, "CUSTOMIZE_DUMP_DIR", dumpdir)
+    body = json.dumps({"items": [{"mixId32": 2112173638, "modes": [0, 0, 1, 0],
+                                  "activeIndex": 0,
+                                  "customizations": [{"index": 0,
+                                                      "slots": [0, 0, 0, 0, 1023838150, 0, 0, 0]}]}]}).encode()
+    srv.Proxy._dump_customize_body(object(), body, 1)     # 不构造真 Proxy，只测该方法
+    files = list(dumpdir.glob("customize_*_+1.json"))
+    assert len(files) == 1
+    assert json.loads(files[0].read_text(encoding="utf-8"))["items"][0]["mixId32"] == 2112173638
