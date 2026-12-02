@@ -254,3 +254,29 @@ untime\customize_dump\customize_<时间>_+N.json`
 ⇒ 面板对这个差别天然不可见。这也解释了为什么这条线索长期没被发现。
 
 ⇒ 想读某个变体的参数，**必须先把那个变体装上**（本轮就是干这个），或者去 `entity_deltas` 读静态值。
+
+## 附记 L：初步负面结论（**待最终确认**，措辞别写过头）
+
+**「LAS-22 在**未装备**状态下，面板读数不反映服务端 customize 记录。」**
+
+判据链（三条都成立）：
+1. 注入已送达：日志 `CUSTOMIZE plan applied to mixId(s) 2112173638` +
+   dump 里 `customizations` 非空且五槽完整 `[3651359518,841650739,2163992125,3596468569,1450370231,0,0,0]`；
+2. 客户端本会话没有回写（无 Customize PUT）；
+3. 面板仍是 **004**。
+
+⚠ **不能**据此写成「MITM 路线对 LAS-22 无效」——
+**"未装备"这个变量还没排除**：未装备武器的面板很可能只显示武器定义的默认值、不叠加玩家配件。
+旁证：运行期只实例化了 1 套热行（ability 2877 / 备件 6/6 / heat/s 25.0 = Standard），更像定义默认值。
+
+⇒ 下一步是让用户**点 EQUIP**，观察客户端是否发出**它自己签名的** Customize PUT。
+若发出且服务端接受，则状态由客户端自己持久化 —— 那时候我们的注入只起了"引导客户端认为装的是 Extended"的作用，
+而落库是合法写入。**这条路径如果成立，比请求侧改写好得多。**
+
+## 附记 M：抓 PUT 的前提（已就绪）
+
+`profile.capture.req_paths` 已含 `/api/Progression/Items/Customize`，
+所以客户端一旦发出该 PUT，原始 body 会落盘为
+`captureseq_PUT_<hash>_api_Progression_Items_Customize_v2.json`（**改写前的原始字节**）。
+配合日志行 `CUSTOMIZE PUT mixId=...`（请求侧改写**关闭**时不会出现，属正常）与
+dump（响应侧）三者对照。
