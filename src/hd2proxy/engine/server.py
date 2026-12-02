@@ -174,6 +174,10 @@ class Proxy:
                    "from": info.get("from"), "to": info.get("to"),
                    "cache_src": info.get("cache_src"), "cache_ts": info.get("cache_ts"),
                    "before": info.get("before"), "after": info.get("after"),
+                   "slots_before": customize_put_hook.slots_of_record(info.get("before")),
+                   "slots_after": customize_put_hook.slots_of_record(info.get("after")),
+                   "slots_before_hex": customize_put_hook.fmt_slots(
+                       customize_put_hook.slots_of_record(info.get("before"))),
                    "request_before": _safe_json(orig_body)}
             with p.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(row, ensure_ascii=False) + chr(10))
@@ -361,9 +365,15 @@ class Proxy:
                     if _new_body is not None:
                         body = _new_body
                         self._customize_put_backup(_put_orig, _put_info)
-                        log("CUSTOMIZE PUT mixId=%d 槽%d %s → %s（全量记录改写后转发）"
+                        # 日志必须打**完整 8 槽**（十六进制 + 十进制）：一旦下标错位，
+                        # 看日志第一眼就能发现，而不是等面板数字不对再猜。下标一律 0-based。
+                        log("CUSTOMIZE PUT mixId=%d 槽下标=%d(0-based) %s → %s（全量记录改写后转发）"
                             % (_put_info["mixId"], _put_info["slot"],
                                _put_info["from"], _put_info["to"]), audit=True)
+                        log("  前: %s" % customize_put_hook.fmt_slots(
+                            customize_put_hook.slots_of_record(_put_info.get("before"))), audit=True)
+                        log("  后: %s" % customize_put_hook.fmt_slots(
+                            customize_put_hook.slots_of_record(_put_info.get("after"))), audit=True)
                         self._note("CUSTOMIZE PUT", "mixId=%d slot%d %s→%s"
                                    % (_put_info["mixId"], _put_info["slot"],
                                       _put_info["from"], _put_info["to"]))

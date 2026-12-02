@@ -37,6 +37,12 @@ import json
 PATH_MARK = "/api/Progression/Items/Customize/v2"
 SLOT_COUNT = 8
 
+# ★ 编号只此一套：`slots` 是 **0-based 数组下标**，配置里的 key 也是这个下标。
+#   实测对应关系（客户端 slots 数组顺序）：0=下挂 1=光学 2=? 3=? **4=弹匣/散热** 5/6/7=未用。
+#   例：LAS-22 的 slots = [0xD9A3531E, 0x322A9233, 0x80FBE63D, 0xD65DC159, 0x53120A73, 0, 0, 0]
+#       ⇒ 散热器在 **下标 4**（人读的"第 5 个槽"）。代码/日志/配置一律只用下标，禁止再写"slot5"。
+SLOT_HEATSINK = 4
+
 # 跳过原因（调用方据此决定日志与计数）
 R_OFF, R_PATH, R_PARSE, R_NOEDIT = "off", "not-path", "parse", "no-edit"
 R_NOCACHE, R_NOCHANGE, R_ASSERT, R_OK = "no-cache", "no-change", "assert", "ok"
@@ -176,10 +182,18 @@ def plan(body, spec, cache):
                  "slot": -1, "from": len(base["customizations"]), "to": 0,
                  "cache_src": base.get("src"), "cache_ts": base.get("ts")}, R_OK)
     customs = [{"index": c["index"], "slots": list(c["slots"])} for c in base["customizations"]]
-    if not customs:
+    fresh = not customs
+    if fresh:
         if not edit.get("createIfMissing", True):
             return None, R_NOCHANGE          # 配置明确要求"不新建" ⇒ 这次没什么可写
-        customs = [{"index": active, "slots": [0] * SLOT_COUNT}]
+        # 新建分支没有 baseline 可比（服务端本来就没有预设）⇒ 用更硬的形状断言代替闸 3：
+        #   ① 只建**一组** preset，且 index == 0；
+        #   ② 除目标槽外**其余 7 槽全为 0**（不能凭空造出别的配件）；
+        #   ③ 若"客户端说没有预设、而缓存里却有**多组**预设"⇒ 状态自相矛盾（缓存可疑），不碰。
+        _cached = cache.get(mix) if isinstance(cache, dict) else None
+        if isinstance(_cached, dict) and len(_cached.get("customizations") or []) > 1:
+            return None, R_ASSERT
+        customs = [{"index": 0, "slots": [0] * SLOT_COUNT}]
     targets = customs if edit.get("allIndexes") else [c for c in customs if c["index"] == active]
     if not targets:
         targets = customs
@@ -197,8 +211,14 @@ def plan(body, spec, cache):
     if changed is None:
         return None, R_NOCHANGE
 
-    # 闸 3：除目标槽外，每个槽都必须与 baseline 完全一致；长度也必须仍是 8
     slot_idx = changed[0]
+    if fresh:
+        # 新建分支的硬形状断言（没有 baseline 可用）
+        if len(customs) != 1 or _int(customs[0].get("index"), -1) != 0:
+            return None, R_ASSERT
+        if any(v for i, v in enumerate(customs[0]["slots"]) if i != slot_idx):
+            return None, R_ASSERT
+    # 闸 3：除目标槽外，每个槽都必须与 baseline 完全一致；长度也必须仍是 8
     for c in customs:
         if len(c["slots"]) != SLOT_COUNT:
             return None, R_ASSERT
@@ -233,3 +253,23 @@ def apply(body, spec, cache):
         return payload.encode("utf-8"), info, R_OK
     except Exception:                    # noqa: BLE001
         return None, None, R_ASSERT
+
+
+def fmt_slots(slots) -> str:
+    """把一次 8 槽数组格式化成 ``下标:0xHEX(dec)`` 便于一眼核对错位（0-based）。"""
+    out = []
+    for i, v in enumerate(_norm_slots(slots)):
+        out.append("%d:0x%08X(%d)" % (i, _int(v), _int(v)))
+    return "[" + ", ".join(out) + "]"
+
+
+def slots_of_record(record) -> list:
+    """取一条记录里 activeIndex 那一组 preset 的 8 槽（没有则全 0）。"""
+    if not isinstance(record, dict):
+        return [0] * SLOT_COUNT
+    presets = record.get("customizations") or []
+    active = _int(record.get("activeIndex"), 0)
+    for c in presets:
+        if _int(c.get("index"), 0) == active:
+            return _norm_slots(c.get("slots"))
+    return _norm_slots(presets[0].get("slots")) if presets else [0] * SLOT_COUNT

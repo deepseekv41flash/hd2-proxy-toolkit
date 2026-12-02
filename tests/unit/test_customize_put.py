@@ -140,3 +140,33 @@ def test_slot_index_bounds_ignored():
     """越界槽下标/非法 optionId 一律忽略（不写坏数据）。"""
     spec = {"enabled": True, "edits": [{"mixId": MIX, "slots": {"9": 5, "4": -1}}]}
     assert cp.apply(_put_body(), spec, _cache_with([0] * 8))[0] is None
+
+
+def test_fresh_preset_shape_is_asserted():
+    """新建分支没有 baseline ⇒ 用硬形状断言代替：恰好一组、index==0、其余 7 槽全 0。"""
+    cache = {MIX: {"modes": [0, 0, 1, 0], "activeIndex": 0, "customizations": [], "src": "get"}}
+    new_body, info, reason = cp.apply(_put_body(), _spec(), cache)
+    assert reason == cp.R_OK
+    cust = json.loads(new_body)["customizations"]
+    assert len(cust) == 1 and cust[0]["index"] == 0
+    assert [v for i, v in enumerate(cust[0]["slots"]) if i != 4] == [0] * 7
+    assert cust[0]["slots"][4] == 777
+
+
+def test_contradictory_state_aborts_fresh_write():
+    """客户端说"没有预设"、缓存里却有多组 ⇒ 状态矛盾（缓存可疑）⇒ fail-open，绝不覆盖。"""
+    body = _put_body(customizations=[])
+    cache = {MIX: {"modes": [0, 0, 1, 0], "activeIndex": 0, "src": "get",
+                   "customizations": [{"index": 0, "slots": [1] * 8},
+                                      {"index": 1, "slots": [2] * 8}]}}
+    new_body, _info, reason = cp.apply(body, _spec(), cache)
+    assert new_body is None and reason == cp.R_ASSERT
+
+
+def test_heatsink_slot_index_is_documented_as_zero_based():
+    """钉死编号：slots 是 0-based，散热器 = 下标 4（不是人读的"第 5 槽"）。"""
+    assert cp.SLOT_HEATSINK == 4
+    las22 = [0xD9A3531E, 0x322A9233, 0x80FBE63D, 0xD65DC159, 0x53120A73, 0, 0, 0]
+    assert las22[cp.SLOT_HEATSINK] == 0x53120A73
+    text = cp.fmt_slots(las22)
+    assert "4:0x53120A73(1393691251)" in text
