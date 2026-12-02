@@ -10,6 +10,13 @@
 import json
 
 from ..logutil import log
+
+
+def _int_or_zero(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return 0
 from ..paths import (ATTACH_STATE, COSMETIC_STATE, CUSTOMIZE_STATE, INV_STATE,
                      PROBE_STATE, RUNTIME, STRATAGEM_STATE)
 
@@ -94,9 +101,15 @@ def customize_rewrite(plain, spec=None, unlock_all_enabled=False):
         # 这种记录下没有任何 preset 可改，必须按 createIfMissing 新建一组，
         # 否则"往里写一个槽值"会静默无效（2026-12-02 实测：测试号 LAS-22 就是这种形态）。
         if not customs and edit.get("createIfMissing"):
-            base = edit.get("baseSlots") or [0] * 8
+            # ★ 2026-12-02 事故防护：记录没有 preset 时，**必须**给出显式 baseSlots。
+            # 若 base 是全零（或压根没给），新建出来的 preset 会把这把枪的其它配件槽一起清零
+            # —— 客户端随后按这份数据渲染/回写，等于"删掉整把枪的配装"（实测真实发生过）。
+            base = edit.get("baseSlots")
+            if not isinstance(base, list) or not any(int(v or 0) for v in base):
+                log("CUSTOMIZE 跳过：mixId=%s 无 preset 且未给出非零 baseSlots（防止误清配装）" % mix)
+                continue
             slot0 = {"index": active,
-                     "slots": list(base[:8]) + [0] * max(0, 8 - len(base))}
+                     "slots": [_int_or_zero(v) for v in base[:8]] + [0] * max(0, 8 - len(base))}
             it["customizations"] = [slot0]
             customs = it["customizations"]
             changed += 1

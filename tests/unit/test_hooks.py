@@ -125,6 +125,23 @@ def test_customize_explicit_spec():
     assert changed == g["counts"]["changed"]
 
 
+def test_customize_refuses_zero_baseSlots_creation():
+    """★ 事故防护：记录无 preset 且 baseSlots 缺失/全零时**不许新建**（否则会把配装清零）。"""
+    body = json.dumps({"items": [{"mixId32": 7, "modes": [0], "activeIndex": 0,
+                                  "customizations": []}]}).encode()
+    for bad in (None, [0] * 8):
+        spec = {"enabled": True, "edits": [{"mixId": 7, "slots": {"4": 9},
+                                            "createIfMissing": True, "baseSlots": bad}]}
+        assert inventory.customize_rewrite(body, spec=spec) == (None, 0), bad
+    # 给出非零 baseSlots 才允许新建，且其它槽保留 base 值
+    spec = {"enabled": True, "edits": [{"mixId": 7, "slots": {"4": 9},
+                                        "createIfMissing": True,
+                                        "baseSlots": [11, 22, 33, 44, 0, 0, 0, 0]}]}
+    out, n = inventory.customize_rewrite(body, spec=spec)
+    slots = json.loads(out)["items"][0]["customizations"][0]["slots"]
+    assert slots == [11, 22, 33, 44, 9, 0, 0, 0] and n >= 1
+
+
 def test_customize_creates_preset_when_record_exists_but_empty():
     """★ 服务端记录存在但 `customizations: []`（未改装过的武器）也要能写一个槽。
 
@@ -134,11 +151,12 @@ def test_customize_creates_preset_when_record_exists_but_empty():
     body = json.dumps({"items": [{"mixId32": 2112173638, "modes": [0, 0, 1, 0],
                                   "activeIndex": 0, "customizations": []}]}).encode()
     spec = {"enabled": True, "edits": [{"mixId": 2112173638, "slots": {"4": 1023838150},
-                                       "allIndexes": False, "createIfMissing": True}]}
+                                       "allIndexes": False, "createIfMissing": True,
+                                       "baseSlots": [11, 22, 33, 44, 0, 0, 0, 0]}]}
     out, changed = inventory.customize_rewrite(body, spec=spec)
     assert out is not None and changed >= 1
     item = json.loads(out)["items"][0]
-    assert item["customizations"] == [{"index": 0, "slots": [0, 0, 0, 0, 1023838150, 0, 0, 0]}]
+    assert item["customizations"] == [{"index": 0, "slots": [11, 22, 33, 44, 1023838150, 0, 0, 0]}]
 
 
 def test_customize_does_not_create_when_opted_out():

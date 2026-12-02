@@ -67,6 +67,30 @@ def _fix_req_headers(lines, new_len):
 
 
 # ==== Proxy 类（自 M0 legacy_proxy.py 逐字抽取；仅钩子调用点与控制面接入处改动） ====
+def _log_customize(spec):
+    """启动/热重载时打印「改装显示改写（响应侧）」的开关状态。
+
+    为什么要打：这个能力会改写**客户端看到的**改装数据，配错一次就能把某把枪的配装显示清空
+    （2026-12-02 真实发生过）。所以"运行中的引擎到底有没有开它"必须一眼可见。
+    """
+    if spec is None:
+        return
+    cfg = getattr(spec, "customize", None)
+    if not (isinstance(cfg, dict) and cfg.get("enabled")):
+        log("改装显示改写（响应侧）：未启用")
+        return
+    parts = []
+    for edit in cfg.get("edits") or []:
+        if not isinstance(edit, dict):
+            continue
+        slots = ", ".join("槽%s→%s" % (k, v) for k, v in (edit.get("slots") or {}).items())
+        base = edit.get("baseSlots")
+        parts.append("mixId=%s %s%s" % (edit.get("mixId"), slots,
+                                        "" if base else "（无 baseSlots，不会新建 preset）"))
+    log("改装显示改写（响应侧）：已启用 %d 条目标 —— %s" % (len(parts), "；".join(parts) or "(空)"),
+        audit=True)
+
+
 def _log_customize_put(spec):
     """启动/热重载时把「改装写入（请求侧）」的开关状态写进日志。
 
@@ -953,6 +977,7 @@ def main(argv=None):
             _catdoc_for_spec = None
         spec = _config.to_engine_spec(profile, _catdoc_for_spec)
         _log_unlock_all(spec)
+        _log_customize(spec)
         _log_customize_put(spec)
         cfg["host"] = spec.host or cfg["host"]
         if spec.listen_ip:
