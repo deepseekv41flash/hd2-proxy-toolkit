@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.12.0-alpha.1（2026-12-02）— 新能力：**把配件槽写进服务端存档**（请求侧改写 PUT）
+
+- 背景：响应侧改写（`experimental.customize`）只能骗客户端一次读，实测**不生效** —— 配件状态是
+  「客户端自写 → 服务端持久化」。要让改动**重启仍在**，只能让服务端存下我们的值。
+- 新钩子 `engine/hooks/customize_put.py`：拦截 `PUT /api/Progression/Items/Customize/v2`，
+  按配置把「武器 mixId / 槽下标 / 附件 optionId」写进去再转发（`server.py` 请求通路，
+  转发前重算 `Content-Length`）。**读-改-写全量**：整条记录（modes + activeIndex + 8 槽）一起回写。
+- **build 独立性**（核心卖点）：只认这条 HTTP 路径与 JSON 形状，不认 RVA/签名/偏移/build 号 ——
+  游戏更新换二进制不影响；这是它相对内存补丁的根本优势。
+- 三道闸（写的是别人的存档）：① 缓存完整性（`GET Customize/v2` 响应 + 每条带 customizations 的
+  PUT body 都刷新 baseline）；② 无缓存不改写（fail-open + 日志）；③ 写出前断言「除目标槽外每槽
+  等于 baseline」，不等就放弃。另有：任何异常 fail-open、分块请求不改写。
+- 写前备份 `runtime/customize_put_backup.jsonl`（含写前完整记录 + 当时缓存快照）；
+  新增 CLI `hd2proxy.exe customize-put show|restore`（还原取最早那次写之前的状态）。
+- 实测依据：① 服务端对 modes-only PUT 是 **merge**（某武器连发 6 条 modes-only 后 5 次 GET 里
+  slots 完好）；② **现有请求通路 wire 级正确**（我们引擎转发过的 6 条 modes-only PUT 之后，
+  服务端 GET 里 modes 变成最后一条 PUT 的值 `[3,0,2,0]`）。
+- 默认关、profile 显式开（`experimental.customizePut`）、与解锁功能完全解耦；配置对任意武器/槽生效，
+  代码里不含任何具体 id 特例。
+- 单测 +18、引擎端到端 +2（改写开启时上游收到全量记录且 C-L 已修正；关闭时逐字节原样转发）；
+  全量 **820 passed、GATE=PASS**。
+- 规则：新能力 → 前三位变动：`0.11.0-alpha.3` → **`0.12.0-alpha.1`**。
+
+
 本项目遵循「里程碑 + 语义化版本」：`0.x` 阶段接口/数据结构可能变动，发布 alpha/beta 时显式标注。
 
 > **版本规则（2026-11-17 起）**：前三位 `X.Y.Z` 只在功能/能力变化时动；只修 bug 只动

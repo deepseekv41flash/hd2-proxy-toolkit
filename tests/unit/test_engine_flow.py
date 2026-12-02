@@ -27,6 +27,8 @@ import pytest
 from hd2proxy.engine import certs, config, paths, saves
 
 REPO = Path(__file__).resolve().parents[2]
+# DSH-WRITE-CUSTOMIZE-V1 端到端用的中立武器 id（**不是**任何真实测试数据）
+CUSTOMIZE_MIX = 111222333
 ENGINE = REPO / "src" / "hd2proxy" / "engine" / "legacy_proxy.py"
 HOST = certs.DEFAULT_HOST
 
@@ -66,9 +68,11 @@ class _Upstream:
     def __init__(self, port):
         self.port = port
         self.seen_headers = []            # v0.7.0：记录上游收到的请求头（验身份头盖章）
+        self.seen_puts = []               # DSH-WRITE-CUSTOMIZE-V1：记录上游收到的 PUT(路径,body,头)
         doc = STATUS_DOC
 
         seen = self.seen_headers
+        puts = self.seen_puts
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -109,6 +113,18 @@ class _Upstream:
                     self.end_headers()
                     self.wfile.write(body)
                     return
+                if "/api/Progression/Items/Customize/v2" in self.path:
+                    body = json.dumps({"items": [{
+                        "mixId32": CUSTOMIZE_MIX, "modes": [0, 0, 1, 0], "activeIndex": 0,
+                        "customizations": [{"index": 0,
+                                            "slots": [11, 22, 33, 44, 55, 0, 0, 0]}]}]}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 if "/api/WarSeason/801/Status" in self.path:
                     body = gzip.compress(json.dumps(doc).encode())
                     self.send_response(200)
@@ -126,8 +142,9 @@ class _Upstream:
             def do_PUT(self):
                 self._record()
                 need = int(self.headers.get("Content-Length") or 0)
-                if need:
-                    self.rfile.read(need)
+                raw = self.rfile.read(need) if need else b""
+                puts.append((self.path, raw,
+                             {k.lower(): v for k, v in self.headers.items()}))
                 body = b"{}"
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -654,3 +671,95 @@ def test_cli_reports_and_status_without_engine(tmp_path):
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     assert r.returncode == 2
     assert "没有发现运行中的引擎" in (r.stdout + r.stderr)
+
+
+# ---------------------------------------------------------------- DSH-WRITE-CUSTOMIZE-V1
+
+
+def test_customize_put_rewrite_forwards_full_record(tmp_path):
+    """★ route B 端到端：modes-only PUT 被补成**全量记录**后转发（写的是服务端存档）。
+
+    三道闸的端到端形态：baseline 来自会话起始的 GET（闸 1），
+    转发给上游的 body 里目标槽是我们的值、其余槽仍是服务端原值（闸 3），
+    Content-Length 同步修正（否则上游会截断/挂住）。
+    """
+    state_file = tmp_path / "state" / "engine.json"
+    cert_dir = tmp_path / "certs"
+    certs.generate_session(cert_dir, host=HOST, days=1, force=True)
+    _write_hosts(tmp_path / "hosts")
+    _certutil_stub(tmp_path)
+    up_port, port, ctl_port = (free_port() for _ in range(3))
+    profile_path = _make_profile(tmp_path, port=port, crl_port=free_port(),
+                                 control_port=ctl_port, content=False)
+    prof = config.load_profile_file(profile_path)
+    prof["experimental"] = {"customizePut": {"enabled": True,
+                                             "edits": [{"mixId": CUSTOMIZE_MIX,
+                                                        "slots": {"4": 777}}]}}
+    config.save_profile_file(profile_path, prof)
+    cfg_path = tmp_path / "legacy_cfg.json"
+    cfg_path.write_text(json.dumps({"host": HOST, "upstreamTest": "127.0.0.1:%d" % up_port}),
+                        encoding="utf-8")
+    with _Upstream(up_port) as up:
+        proc = start_engine(tmp_path, profile_path, cert_dir, port, ctl_port,
+                            extra_args=("--config", str(cfg_path)))
+        try:
+            wait_engine(state_file)
+            # 1) 会话起始 GET：把服务端记录喂进缓存
+            head, _body = tls_get(port, "/api/Progression/Items/Customize/v2", cert_dir)
+            assert " 200 " in (" " + head.splitlines()[0] + " ")
+            # 2) 客户端发一条 modes-only PUT（真实形状：没有 customizations）
+            tls_post(port, "/api/Progression/Items/Customize/v2",
+                     {"mixId": CUSTOMIZE_MIX, "modes": [0, 0, 1, 0], "activeIndex": 0},
+                     cert_dir, method="PUT")
+            # 3) 上游实际收到什么
+            puts = [r for r in up.seen_puts if "Customize" in r[0]]
+            assert puts, "上游没收到 Customize 的 PUT"
+            path, raw, hdrs = puts[-1]
+            doc = json.loads(raw)
+            assert doc["mixId"] == CUSTOMIZE_MIX
+            assert doc["customizations"][0]["slots"] == [11, 22, 33, 44, 777, 0, 0, 0], doc
+            assert int(hdrs["content-length"]) == len(raw), "Content-Length 必须与改写后的 body 一致"
+            api(state_file, "/shutdown", method="POST", body={})
+            assert proc.wait(15) == 0
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+
+
+def test_customize_put_disabled_forwards_original_body(tmp_path):
+    """开关不打开时：**逐字节原样转发**（默认关 ⇒ 对任何人零影响）。"""
+    state_file = tmp_path / "state" / "engine.json"
+    cert_dir = tmp_path / "certs"
+    certs.generate_session(cert_dir, host=HOST, days=1, force=True)
+    _write_hosts(tmp_path / "hosts")
+    _certutil_stub(tmp_path)
+    up_port, port, ctl_port = (free_port() for _ in range(3))
+    profile_path = _make_profile(tmp_path, port=port, crl_port=free_port(),
+                                 control_port=ctl_port, content=False)
+    cfg_path = tmp_path / "legacy_cfg.json"
+    cfg_path.write_text(json.dumps({"host": HOST, "upstreamTest": "127.0.0.1:%d" % up_port}),
+                        encoding="utf-8")
+    original = json.dumps({"mixId": CUSTOMIZE_MIX, "modes": [0, 0, 1, 0], "activeIndex": 0})
+    with _Upstream(up_port) as up:
+        proc = start_engine(tmp_path, profile_path, cert_dir, port, ctl_port,
+                            extra_args=("--config", str(cfg_path)))
+        try:
+            wait_engine(state_file)
+            tls_get(port, "/api/Progression/Items/Customize/v2", cert_dir)
+            tls_post(port, "/api/Progression/Items/Customize/v2", original.encode(),
+                     cert_dir, method="PUT")
+            puts = [r for r in up.seen_puts if "Customize" in r[0]]
+            assert puts and puts[-1][1] == original.encode(), "开关关闭时不许改动 body"
+            api(state_file, "/shutdown", method="POST", body={})
+            assert proc.wait(15) == 0
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()

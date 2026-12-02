@@ -117,6 +117,12 @@ ITEMS_STATE = RUNTIME / "items_inject.json"
 #   -> {items:[{mixId32, modes[4], activeIndex, customizations:[{index, slots[8]}]}]}
 #   slots[i] = 附件 optionId（与 L0 同一 id 空间）；槽下标 = 槽号-1，实测 0=下挂 1=光学 4=弹匣/散热。
 CUSTOMIZE_STATE = RUNTIME / "customize_inject.json"
+# DSH-WRITE-CUSTOMIZE-V1：**请求侧**改写 PUT /api/Progression/Items/Customize/v2
+#   （响应侧那个只影响一次读取，实测不生效；这里改的是客户端发出去的那条写请求，
+#     服务端会把我们的值存下来 ⇒ 重启后仍在）
+CUSTOMIZE_PUT_STATE = RUNTIME / "customize_put_inject.json"
+# 写前备份：该武器的完整原始记录（JSONL，可据此一键还原）
+CUSTOMIZE_PUT_BACKUP = RUNTIME / "customize_put_backup.jsonl"
 
 # 存档层（G1）：每玩家一份 earned 账本；单文件 JSON + .bak，saveId 参数化
 SAVES_DIR = RUNTIME / "saves"

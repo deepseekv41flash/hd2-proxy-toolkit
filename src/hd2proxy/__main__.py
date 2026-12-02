@@ -306,6 +306,94 @@ def cmd_certs(a):
     return FAIL
 
 
+def cmd_customize_put(a):
+    """DSH-WRITE-CUSTOMIZE-V1 的运维入口：看备份 / 生成还原配置。
+
+    为什么需要：这个功能写的是**服务端存档**。出问题时要能一眼看到"写之前是什么"，
+    并能把某个武器还原回去 —— 而不是让人去手改 JSON。
+    """
+    from .engine import paths as _paths
+    bak = _paths.CUSTOMIZE_PUT_BACKUP
+    if a.action == "show":
+        rows = []
+        try:
+            for line in bak.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line:
+                    rows.append(json.loads(line))
+        except FileNotFoundError:
+            print("还没有任何改写备份（%s 不存在）" % bak)
+            return OK
+        except Exception as e:                      # noqa: BLE001
+            print("备份读取失败：%r" % (e,))
+            return FAIL
+        if a.mix_id:
+            rows = [r for r in rows if int(r.get("mixId") or 0) == int(a.mix_id)]
+        rows = rows[-max(1, a.limit):]
+        if a.json:
+            _out(rows)
+            return OK
+        if not rows:
+            print("没有匹配的记录")
+            return OK
+        for r in rows:
+            print("%s  mixId=%s 槽%s %s → %s   (baseline=%s)"
+                  % (r.get("ts"), r.get("mixId"), r.get("slot"), r.get("from"),
+                     r.get("to"), r.get("cache_src")))
+            before = (r.get("before") or {}).get("customizations") or []
+            print("    写前预设: %s" % (json.dumps(before, ensure_ascii=False),))
+        print(chr(10) + "备份文件：%s" % bak)
+        return OK
+
+    if a.action == "restore":
+        if not a.mix_id:
+            print("restore 需要 --mix-id")
+            return FAIL
+        try:
+            rows = [json.loads(ln) for ln in bak.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        except FileNotFoundError:
+            print("没有备份可还原（%s 不存在）" % bak)
+            return FAIL
+        mine = [r for r in rows if int(r.get("mixId") or 0) == int(a.mix_id)]
+        if not mine:
+            print("备份里没有 mixId=%d 的记录" % int(a.mix_id))
+            return FAIL
+        # 取**最早那次写之前**的状态 —— 那才是我们动手前的样子
+        first = mine[0]
+        before = first.get("before") or {}
+        presets = before.get("customizations") or []
+        edit = {"mixId": int(a.mix_id)}
+        if not presets:
+            edit["clearPresets"] = True          # 原本就没有预设 ⇒ 清空即可
+        else:
+            active = int(before.get("activeIndex") or 0)
+            target = next((c for c in presets if int(c.get("index", 0)) == active), presets[0])
+            slots = {str(i): int(v) for i, v in enumerate(target.get("slots") or []) if int(v or 0) > 0}
+            if not slots:
+                edit["clearPresets"] = True
+            else:
+                edit["slots"] = slots
+        snippet = {"experimental": {"customizePut": {"enabled": True, "edits": [edit]}}}
+        print("还原配置（写回 %s 时的状态）：" % first.get("ts"))
+        print(json.dumps(snippet, ensure_ascii=False, indent=1))
+        if a.profile:
+            prof = config.load_profile_file(a.profile)
+            exp = prof.setdefault("experimental", {})
+            cp = exp.setdefault("customizePut", {})
+            cp["enabled"] = True
+            cp["edits"] = [edit]
+            config.save_profile_file(a.profile, prof)
+            print(chr(10) + "已写入 profile：%s" % a.profile)
+            print("下一步：重启引擎 → 进入游戏对该武器做一次会触发写入的动作（如切换射击模式）"
+                  " → 值即被写回服务端。")
+        else:
+            print(chr(10) + "（未加 --profile，仅打印；要直接写入请加 --profile <path>）")
+        return OK
+
+    print("未知操作：%s" % a.action)
+    return FAIL
+
+
 def cmd_install(a):
     # 提权子进程分支：父进程写好 plan 后以管理员重跑本命令
     if a.plan:
@@ -661,6 +749,14 @@ def build_parser():
                    help="有效期天数（默认 %d；显式可到硬上限 %d，超过按 %d 处理）"
                         % (certs.MAX_DAYS_DEFAULT, certs.MAX_DAYS_HARD, certs.MAX_DAYS_HARD))
 
+    p = sub.add_parser("customize-put",
+                       help="改装写入（请求侧改写 PUT，写的是服务端存档）：看备份 / 生成还原配置")
+    p.add_argument("action", nargs="?", default="show", choices=["show", "restore"])
+    p.add_argument("--mix-id", type=int, default=0, help="武器 mixId（restore 必填）")
+    p.add_argument("--limit", type=int, default=10, help="show 显示最近几条（默认 10）")
+    p.add_argument("--profile", default="", help="restore 时直接把还原配置写进该 profile")
+    p.add_argument("--json", action="store_true", help="show 输出结构化 JSON")
+
     p = sub.add_parser("install", help="安装：hosts 指向本机 + 信任会话证书（需要一次 UAC）")
     p.add_argument("--profile", default="")
     p.add_argument("--host", default="")
@@ -769,7 +865,7 @@ def main(argv=None):
         "info": cmd_info, "engine": cmd_engine, "selftest": cmd_selftest,
         "gate": cmd_gate, "profiles": cmd_profiles, "migrate": cmd_migrate,
         "certs": cmd_certs, "install": cmd_install, "uninstall": cmd_uninstall,
-        "hosts": cmd_hosts,
+        "hosts": cmd_hosts, "customize-put": cmd_customize_put,
         "status": cmd_status, "verify": cmd_verify, "shutdown": cmd_shutdown,
         "gui": cmd_gui, "preview": cmd_preview, "save-preview": cmd_save_preview,
         "save-export": cmd_save_export, "live": cmd_live,

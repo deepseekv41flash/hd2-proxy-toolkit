@@ -34,6 +34,8 @@ class EngineSpec:
     inventory: dict | None = None
     items: dict | None = None
     customize: dict | None = None
+    # DSH-WRITE-CUSTOMIZE-V1：请求侧改写（写服务端记录）{enabled, edits[]}
+    customize_put: dict | None = None
     capture: dict | None = None
     # G2 存档层：{"enabled","wait_seconds","identity_strict"}；None = 未启用（legacy 模式）
     saves: dict | None = None
@@ -57,6 +59,7 @@ class EngineSpec:
                 "inventory": self.inventory,
                 "items": self.items,
                 "customize": self.customize,
+                "customize_put": self.customize_put,
                 "capture": self.capture,
                 "saves": self.saves,
             },

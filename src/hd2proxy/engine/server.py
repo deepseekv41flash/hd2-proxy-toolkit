@@ -30,9 +30,40 @@ from .active_save import ActiveSave
 from .hooks import achievements as achievements_hook
 from .hooks import capture, inventory, items, progression, stats as stats_hook, warinfo
 from .hooks import consume as consume_hook
+from .hooks import customize_put as customize_put_hook
 from .hooks import purchase as purchase_hook
 from .logutil import log, log_throttled, rotate_logs
 from .model import Mod, resolve_plan, rewrite_status
+
+
+def _safe_json(raw):
+    """尽量把请求体解析成 dict（备份 / 日志用；失败返回 None）。"""
+    try:
+        doc = json.loads(bytes(raw).decode("utf-8", "replace"))
+        return doc if isinstance(doc, dict) else None
+    except Exception:                             # noqa: BLE001
+        return None
+
+
+def _fix_req_headers(lines, new_len):
+    """请求侧头修正：去掉原 Content-Length/Transfer-Encoding，换成新的 Content-Length。
+
+    返回 ``(lines, ok)``；若原请求带 ``Transfer-Encoding``（分块），返回 ok=False ——
+    调用方据此放弃改写并按原样转发（fail-open：分块请求我们手里是 dechunk 过的 body）。
+    """
+    out, has_te = [], False
+    for line in lines:
+        low = line.lower()
+        if low.startswith(b"content-length:"):
+            continue
+        if low.startswith(b"transfer-encoding:"):
+            has_te = True
+            continue
+        out.append(line)
+    if has_te:
+        return lines, False
+    out.append(b"Content-Length: %d" % int(new_len))
+    return out, True
 
 
 # ==== Proxy 类（自 M0 legacy_proxy.py 逐字抽取；仅钩子调用点与控制面接入处改动） ====
@@ -98,6 +129,8 @@ class Proxy:
         self.stats = {"tls": 0, "req": 0, "deny": 0, "rewrite": 0}
         # v0.10.1-alpha.5：战团条目缓存的「上次报过的条数」（避免每个 SeasonPass 请求都刷日志）
         self._warbond_seen = 0
+        # DSH-WRITE-CUSTOMIZE-V1：GET 里看到的每把武器的完整改装记录（写回时补全用）
+        self.customize_cache = {}
         # 只放行本机来源（回环 + 本机各网卡 IP）。算一次就够，别每条连接都解析一遍。
         self.local_ips = {"127.0.0.1", self.mod.listen_ip}
         try:
@@ -127,6 +160,37 @@ class Proxy:
 
     def _customize_spec(self):
         return self._spec_part("customize")
+
+    def _customize_put_backup(self, orig_body, info):
+        """写前备份：该武器的完整原始记录 + 当时用的缓存快照（JSONL，可据此还原）。
+
+        写的是**别人的存档**，所以必须留下"写之前是什么"。
+        """
+        try:
+            p = paths.CUSTOMIZE_PUT_BACKUP
+            p.parent.mkdir(parents=True, exist_ok=True)
+            row = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                   "mixId": info.get("mixId"), "slot": info.get("slot"),
+                   "from": info.get("from"), "to": info.get("to"),
+                   "cache_src": info.get("cache_src"), "cache_ts": info.get("cache_ts"),
+                   "before": info.get("before"), "after": info.get("after"),
+                   "request_before": _safe_json(orig_body)}
+            with p.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row, ensure_ascii=False) + chr(10))
+            log("CUSTOMIZE PUT 备份 → %s" % p, audit=True)
+        except Exception as e:                    # noqa: BLE001 - 备份失败不该断请求
+            log("⚠ CUSTOMIZE PUT 备份写入失败（继续发送改写后的请求）：%r" % e)
+
+    def _customize_put_spec(self) -> dict:
+        """请求侧改写规格：profile 优先；无 spec（legacy 模式）时退回 runtime/customize_put_inject.json。"""
+        part = self._spec_part("customize_put")
+        if isinstance(part, dict):
+            return part
+        try:
+            cfg = json.loads(paths.CUSTOMIZE_PUT_STATE.read_text(encoding="utf-8"))
+            return cfg if isinstance(cfg, dict) else {}
+        except Exception:                 # noqa: BLE001 - 没有该文件就是未启用
+            return {}
 
     def _unlock_all_cfg(self) -> dict:
         """「一键解锁全部物品」的规格（未开启返回空 dict）。"""
@@ -275,6 +339,41 @@ class Proxy:
                         self.save.record_achievements(body)
                     except Exception as e:        # noqa: BLE001
                         log("成就上报记录失败：%r" % e)
+                # DSH-WRITE-CUSTOMIZE-V1：请求侧改写（把值写进**服务端记录**，重启后仍在）
+                # 三道闸都在 hooks/customize_put 里：缓存完整性 / 无缓存不改写 / 非目标槽断言。
+                _put_orig = body
+                _put_info = None
+                _method = first.split(" ")[0] if " " in first else ""
+                if (not self.mod.passthrough and body and _method == "PUT"
+                        and customize_put_hook.is_path(path)):
+                    _cp_spec = self._customize_put_spec()
+                    _cp_reason = "off"
+                    _new_body = None
+                    if _cp_spec.get("enabled"):
+                        try:                      # 闸 1：客户端自报的最新状态也进缓存
+                            customize_put_hook.remember_from_put(
+                                self.customize_cache,
+                                json.loads(bytes(body).decode("utf-8", "replace")))
+                        except Exception:         # noqa: BLE001
+                            pass
+                        _new_body, _put_info, _cp_reason = customize_put_hook.apply(
+                            body, _cp_spec, self.customize_cache)
+                    if _new_body is not None:
+                        body = _new_body
+                        self._customize_put_backup(_put_orig, _put_info)
+                        log("CUSTOMIZE PUT mixId=%d 槽%d %s → %s（全量记录改写后转发）"
+                            % (_put_info["mixId"], _put_info["slot"],
+                               _put_info["from"], _put_info["to"]), audit=True)
+                        self._note("CUSTOMIZE PUT", "mixId=%d slot%d %s→%s"
+                                   % (_put_info["mixId"], _put_info["slot"],
+                                      _put_info["from"], _put_info["to"]))
+                        self.stats["rewrite"] += 1
+                    elif _cp_reason in ("no-cache", "assert"):
+                        # 唯一可能「静默改坏其它槽」的两条路径：必须留痕
+                        log("CUSTOMIZE PUT skip: %s for mixId=%s（放行原始请求）"
+                            % (_cp_reason,
+                               (customize_put_hook.mix_of(_safe_json(_put_orig)) or "?")),
+                            audit=True)
                 try:
                     ip, port = upstream.upstream_addr(self.mod, self.mod.host)
                     raw = socket.create_connection((ip, port), timeout=20)
@@ -315,6 +414,17 @@ class Proxy:
                 # 身份未校验时用 _last 预绑定值并标 source=prebind，服务端可自行决定信不信。
                 _ident = self.save.identity_header() if self.save is not None else None
                 lines = stamp_identity_header(lines, _ident, _has_account)
+                if _put_info is not None:
+                    _fixed, _ok = _fix_req_headers(lines, len(body))
+                    if _ok:
+                        lines = _fixed
+                    else:
+                        # 分块请求：手里的 body 是 dechunk 过的，放弃改写（fail-open）
+                        log_throttled("customize-put-te",
+                                      "CUSTOMIZE PUT 带 Transfer-Encoding → 本次不改写（fail-open）",
+                                      every=60)
+                        body = _put_orig
+                        _put_info = None
                 lines.append(b"Connection: close")
                 up.sendall(b"\r\n".join(lines) + b"\r\n\r\n" + body)
                 resp = b""
@@ -491,6 +601,14 @@ class Proxy:
                     # DSH-GWE-CUSTOMIZE-V1：L2 改装槽快照改写（见 _gwe_customize_rewrite）
                     # v0.10.1-alpha.4：一键解锁时给所有可改装武器补空槽条目（空白号该响应是空数组）
                     plain, was_gz = httpio.maybe_gunzip(rbody, rhdrs)
+                    # DSH-WRITE-CUSTOMIZE-V1：把这把武器的**服务端真实记录**记进缓存 ——
+                    # 后面改请求侧 PUT 时要「全量重写」，靠它补全 modes-only PUT 缺的 customizations。
+                    try:
+                        _doc = json.loads(plain.decode("utf-8", "replace")
+                                          if isinstance(plain, (bytes, bytearray)) else plain)
+                        customize_put_hook.remember(self.customize_cache, _doc)
+                    except Exception:                     # noqa: BLE001 - 缓存失败不影响改写
+                        pass
                     try:
                         new_body, cz_hits = inventory.customize_rewrite(
                             plain, spec=self._customize_spec(),

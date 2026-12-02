@@ -66,7 +66,10 @@ DEFAULT_PROFILE = {
     # G2 存档层：每玩家可持久化的 earned 账本（Progression 根响应合并）
     "saves": {"enabled": True, "wait_seconds": 1.2, "identity_strict": False,
               "preverify_merge": "safe"},
-    "experimental": {"customize": {"enabled": False, "edits": []}},
+    # customize   = 响应侧（只影响一次读取，实测不生效，仅研究用）
+    # customizePut = 请求侧（改写客户端发出的 PUT ⇒ 服务端持久化）
+    "experimental": {"customize": {"enabled": False, "edits": []},
+                     "customizePut": {"enabled": False, "edits": []}},
 }
 
 _KNOWN_TOP = set(DEFAULT_PROFILE)
@@ -465,6 +468,54 @@ def validate(raw) -> tuple[dict, list[str], list[str]]:
         errors.append("experimental.customize.edits 必须是数组")
     exp["customize"] = {"enabled": bool(cz.get("enabled") and isinstance(cz.get("edits"), list)),
                         "edits": _as_list(cz.get("edits"))}
+    # customizePut：请求侧改写（写服务端记录）。edits 每项 {mixId, slots{槽下标: optionId}}
+    cp = _as_dict(exp.get("customizePut"))
+    if not isinstance(cp.get("enabled"), bool):
+        errors.append("experimental.customizePut.enabled 必须是 true/false")
+    if not isinstance(cp.get("edits"), list):
+        errors.append("experimental.customizePut.edits 必须是数组")
+    cp_edits = []
+    for i, row in enumerate(_as_list(cp.get("edits"))):
+        if not isinstance(row, dict):
+            errors.append("experimental.customizePut.edits[%d] 必须是对象" % i)
+            continue
+        try:
+            mix = int(row.get("mixId"))
+        except (TypeError, ValueError):
+            errors.append("experimental.customizePut.edits[%d].mixId 必须是正整数" % i)
+            continue
+        if mix <= 0:
+            errors.append("experimental.customizePut.edits[%d].mixId 必须是正整数" % i)
+            continue
+        if row.get("clearPresets"):            # 还原用：清空该武器预设，不需要 slots
+            cp_edits.append({"mixId": mix, "slots": {}, "clearPresets": True,
+                             "allIndexes": False, "createIfMissing": False})
+            continue
+        slots = _as_dict(row.get("slots"))
+        if not slots:
+            errors.append("experimental.customizePut.edits[%d].slots 不能为空" % i)
+            continue
+        norm = {}
+        for key, val in slots.items():
+            try:
+                idx, oid = int(key), int(val)
+            except (TypeError, ValueError):
+                errors.append("experimental.customizePut.edits[%d].slots 必须是 {槽下标: optionId}" % i)
+                break
+            if not (0 <= idx <= 7):
+                errors.append("experimental.customizePut.edits[%d] 槽下标必须在 0..7" % i)
+                break
+            if oid <= 0:
+                errors.append("experimental.customizePut.edits[%d].slots[%d] optionId 必须是正整数"
+                              % (i, idx))
+                break
+            norm[str(idx)] = oid
+        else:
+            cp_edits.append({"mixId": mix, "slots": norm,
+                             "allIndexes": bool(row.get("allIndexes")),
+                             "createIfMissing": bool(row.get("createIfMissing", True)),
+                             "clearPresets": False})
+    exp["customizePut"] = {"enabled": bool(cp.get("enabled") and cp_edits), "edits": cp_edits}
     doc["experimental"] = exp
 
     # ---- 语义提醒（不阻塞） -------------------------------------------------
@@ -708,6 +759,11 @@ def to_engine_spec(profile: dict, catalog_doc=None) -> EngineSpec:
     if cz.get("enabled") and cz.get("edits"):
         spec.customize = {"enabled": True, "edits": list(cz["edits"]),
                           "logEdits": True}
+
+    # customizePut（请求侧，写服务端记录；默认关）
+    cp = _as_dict(exp.get("customizePut"))
+    if cp.get("enabled") and cp.get("edits"):
+        spec.customize_put = {"enabled": True, "edits": list(cp["edits"])}
 
     # capture
     cap_dir = str(cap.get("dir") or "").strip()
