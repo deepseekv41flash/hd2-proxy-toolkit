@@ -33,6 +33,7 @@
 """
 
 import json
+import time
 
 PATH_MARK = "/api/Progression/Items/Customize/v2"
 SLOT_COUNT = 8
@@ -75,11 +76,15 @@ def _norm_customs(raw) -> list:
     return out
 
 
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
 def _norm_record(it, src) -> dict:
     return {"modes": [_int(v, 0) for v in (it.get("modes") or [])][:4],
             "activeIndex": _int(it.get("activeIndex"), 0),
             "customizations": _norm_customs(it.get("customizations")),
-            "src": src}
+            "src": src, "ts": _now()}
 
 
 def mix_of(doc) -> int:

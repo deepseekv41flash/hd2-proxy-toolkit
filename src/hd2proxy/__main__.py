@@ -313,6 +313,7 @@ def cmd_customize_put(a):
     并能把某个武器还原回去 —— 而不是让人去手改 JSON。
     """
     from .engine import paths as _paths
+    from .engine.hooks import customize_put as customize_put_mod
     bak = _paths.CUSTOMIZE_PUT_BACKUP
     if a.action == "show":
         rows = []
@@ -337,9 +338,14 @@ def cmd_customize_put(a):
             print("没有匹配的记录")
             return OK
         for r in rows:
-            print("%s  mixId=%s 槽%s %s → %s   (baseline=%s)"
-                  % (r.get("ts"), r.get("mixId"), r.get("slot"), r.get("from"),
-                     r.get("to"), r.get("cache_src")))
+            print("%s  mixId=%s 槽%s(0-based) 0x%08X(%s) → 0x%08X(%s)   (cache=%s@%s)"
+                  % (r.get("ts"), r.get("mixId"), r.get("slot"),
+                     int(r.get("from") or 0), r.get("from"),
+                     int(r.get("to") or 0), r.get("to"),
+                     r.get("cache_src"), r.get("cache_ts")))
+            print("    写前 8 槽: %s" % (r.get("slots_before_hex")
+                                      or customize_put_mod.fmt_slots(r.get("slots_before"))))
+            print("    写后 8 槽: %s" % customize_put_mod.fmt_slots(r.get("slots_after")))
             before = (r.get("before") or {}).get("customizations") or []
             print("    写前预设: %s" % (json.dumps(before, ensure_ascii=False),))
         print(chr(10) + "备份文件：%s" % bak)
