@@ -27,7 +27,7 @@
   "customize": {
     "enabled": true,
     "edits": [
-      { "mixId": 2112173638, "slots": { "4": 1023838150 }, "createIfMissing": true }
+      { "mixId": 2112173638, "slots": { "4": 968619308 }, "createIfMissing": true }
     ]
   }
 }
@@ -39,7 +39,7 @@
 |---|---|---|
 | `mixId` | `2112173638` | LAS-22 的武器 id |
 | `slots` 的 key | `4` | **0-based 数组下标**，`4` = 散热器（不是"第 5 槽"的人读编号） |
-| `slots` 的 value | `1023838150` | **Extended Heatsink** 的 optionId（`0x3D0687C6`） |
+| `slots` 的 value | `968619308` | **`Laser Heatsink (Blaster). Improved Heatcapacity`** 的 optionId |
 
 改完把 `default.json` 存盘，然后**重启引擎**（GUI「停止引擎」→「启动引擎」，或关掉进程再起）。
 
@@ -111,8 +111,10 @@ CUSTOMIZE plan applied to mixId(s) 2112173638
 `modes[i]` = 第 i 个轮盘格**当前选中的档位索引**。两者是正交的两条轴，不存在 `modes[i] ↔ slots[i-1]`
 的对应关系（54 把武器离线交叉验证：不成立）。
 
-支撑材料（仅作现象，不作定义）：54 把武器的记录里 `modes[2]` 在多把武器上取 2（含 LAS-22 的模板
-`3866352840`）；LAS-22 调倍率时只有 `modes[2]` 在 `0→1→2` 变化 ⇒ **第 3 格常见绑定是瞄具倍率**。
+支撑材料（仅作现象，不作定义）：54 把武器的记录里 `modes[2]` 在多把武器上取 2；LAS-22 调倍率时
+只有 `modes[2]` 在 `0→1→2` 变化 ⇒ **第 3 格常见绑定是瞄具倍率**。
+（更正：`3866352840` 不是 LAS-22 的模板 —— 它是 **LAS-5 SCYTHE** 的别名实体，两者除 key 外逐字节相同；
+它的 slot[4] 属 `Laser Heatsink. Medium` 族，与 LAS-22 的族不同，不可混用。）
 其余三位绑什么（射击模式/弹种/其它）逐武器不同，待查。
 
 ## 附记 C：触发一次写入怎么做（若将来重启请求侧研究）
@@ -132,3 +134,43 @@ CUSTOMIZE plan applied to mixId(s) 2112173638
 ⇒ **Extended 预测 `ceil(100 / 14.5) = 007`**。
 
 若实测不是 007，先不要改数据结论 —— 那说明"块归属"错了，而不是公式错了（按离线侧约定）。
+
+## 附记 E：LAS-22 的散热器族（离线解码，2026-12-02）
+
+LAS-22（mixId32 `2112173638` = `0x7DE53646`）用的是 **`Laser Heatsink (Blaster)`** 族，族内三个选项：
+
+| 族内选项 | optionId | 说明 |
+|---|---|---|
+| Standard | `1393691251` | **LAS-22 当前装的就是这个**（面板 004） |
+| **Improved Heatcapacity** | **`968619308`** | 本次注入用的就是它（用户口中的"Extended"：更长持续射击 / 更慢过热） |
+| Improved Cooldown | `2276900410` | 另一种取舍 |
+
+⚠ **LAS-22 没有 Extended、也没有 Rapid** —— 那是 `Laser Heatsink (Charge)` 族的选项
+（`Extended 1450370231` / `Rapid 1023838150`），属**另一把武器**的散热器，注进 LAS-22 属非法组合。
+本清单早前版本用的 `1023838150` 就是这个错配，已更正为 `968619308`。
+
+## 附记 F：本次的预测与判据（可判别真假）
+
+已知：LAS-22 现在装 `(Blaster).Standard`，面板 **004**；FIRE LIMIT = `ceil(capacity / TempGain)`，
+Standard 的 `ceil(100 / 25) = 4` ✓。除 Standard 外还有两块热 delta 未归属：**TempGain 14.5** 与 **TempGain 50**。
+
+| 注入 `968619308`（ImpHeatcap）后显示 | 含义 |
+|---|---|
+| **007** | ImpHeatcap = TempGain **14.5** 那块 ⇒ 公式与归属都成立 |
+| **002** | ImpHeatcap = TempGain **50** 那块 ⇒ 归属反了 |
+| 其它值 | 三块热 delta 不属于 (Blaster) 族 ⇒ 公式或归属需重来（先别改数据结论，报回来） |
+
+## 附记 G：请顺手抄一下游戏里的显示名
+
+进场后请在 **LAS-22 的散热器菜单**里把三个选项的**显示名**抄下来。
+上表的族名 `(Blaster)` 是从数据表反解的内部名，游戏里可能显示成 "Extended" / "Heat Capacity" / "Cooldown" 之类 ——
+术语需要和界面口径对齐。
+
+## 附记 H：证据以文件为准（三条缺一不可）
+
+1. 引擎日志：`CUSTOMIZE plan applied to mixId(s) 2112173638`
+2. **改写后实际发给客户端的响应体**落盘：`%LOCALAPPDATA%\HD2ProxyStudiountime\customize_dump\customize_<时间>_+N.json`
+   —— 里面 `mixId32: 2112173638` 那条的 `customizations[0].slots[4]` 必须等于注入值
+3. 客户端是否接受（面板数字变化）
+
+> 别看日志行就下结论：请求侧那次就是"日志说改了、服务端拒了"。
