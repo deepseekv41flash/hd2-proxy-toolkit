@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.12.0-alpha.2（2026-12-02）— 修：响应侧改装改写对「记录存在但预设为空」无效；route B 定性
+
+- **请求侧路线（route B）实测定性：不可用**。2026-12-02 在测试号实机触发 4 次
+  `PUT /api/Progression/Items/Customize/v2`，我们的改写逻辑按设计执行（只改槽 4），
+  但服务端 4 次都回 **`errorCode 10002026` = “The message signature is missing or invalid”**
+  ⇒ **后端对请求体做消息签名校验，改 body 必然失效**。这不是 optionId 归属校验、也不是触发问题。
+  ⇒ 之前把「build 独立、抗版本更新」当 route B 核心卖点**只对"不依赖 RVA"成立，不覆盖"能自由改 body"**；
+  签名一挡，该能力归零。代码保留（默认关），仅作记录，不再作为能力对外。
+- 修 `hooks/inventory.py::customize_rewrite`：服务端记录存在但 `customizations: []`（未改装过的武器，
+  实测测试号 LAS-22 就是这种形态）时，旧实现找不到 preset 可改 ⇒ **静默无效**。现在按
+  `createIfMissing` 新建一组 `{index: activeIndex, slots: baseSlots}` 再写目标槽。响应侧不受签名影响，
+  可用于"改显示/读一个数"的实验（**不持久**：服务端记录不变，重启后回落）。
+- 单测 +2（空预设记录可写 / `createIfMissing: false` 时不凭空建）；全量 **825 passed、GATE=PASS**。
+- 规则：纯 bug 修复只动 `alpha.N`：`0.12.0-alpha.1` → **`0.12.0-alpha.2`**。
+
 ## v0.12.0-alpha.1（2026-12-02）— 新能力：**把配件槽写进服务端存档**（请求侧改写 PUT）
 
 - 背景：响应侧改写（`experimental.customize`）只能骗客户端一次读，实测**不生效** —— 配件状态是

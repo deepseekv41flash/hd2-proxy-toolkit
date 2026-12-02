@@ -90,6 +90,16 @@ def customize_rewrite(plain, spec=None, unlock_all_enabled=False):
             active = int(it.get("activeIndex", 0))
         except (TypeError, ValueError):
             active = 0
+        # 服务端记录存在、但预设为空（`customizations: []`）—— 真实存在的形态（未改装过的武器）。
+        # 这种记录下没有任何 preset 可改，必须按 createIfMissing 新建一组，
+        # 否则"往里写一个槽值"会静默无效（2026-12-02 实测：测试号 LAS-22 就是这种形态）。
+        if not customs and edit.get("createIfMissing"):
+            base = edit.get("baseSlots") or [0] * 8
+            slot0 = {"index": active,
+                     "slots": list(base[:8]) + [0] * max(0, 8 - len(base))}
+            it["customizations"] = [slot0]
+            customs = it["customizations"]
+            changed += 1
         for c in customs:
             if not isinstance(c, dict):
                 continue

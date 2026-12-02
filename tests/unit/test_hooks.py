@@ -125,6 +125,31 @@ def test_customize_explicit_spec():
     assert changed == g["counts"]["changed"]
 
 
+def test_customize_creates_preset_when_record_exists_but_empty():
+    """★ 服务端记录存在但 `customizations: []`（未改装过的武器）也要能写一个槽。
+
+    2026-12-02 实测：测试号 LAS-22 就是这种形态，而旧实现只在"已有 preset"时改槽，
+    对这种记录会静默无效（改了半天，客户端读到的东西没变）。
+    """
+    body = json.dumps({"items": [{"mixId32": 2112173638, "modes": [0, 0, 1, 0],
+                                  "activeIndex": 0, "customizations": []}]}).encode()
+    spec = {"enabled": True, "edits": [{"mixId": 2112173638, "slots": {"4": 1023838150},
+                                       "allIndexes": False, "createIfMissing": True}]}
+    out, changed = inventory.customize_rewrite(body, spec=spec)
+    assert out is not None and changed >= 1
+    item = json.loads(out)["items"][0]
+    assert item["customizations"] == [{"index": 0, "slots": [0, 0, 0, 0, 1023838150, 0, 0, 0]}]
+
+
+def test_customize_does_not_create_when_opted_out():
+    """`createIfMissing: false` 时对空预设记录保持原样（不替用户凭空建预设）。"""
+    body = json.dumps({"items": [{"mixId32": 1, "modes": [], "activeIndex": 0,
+                                  "customizations": []}]}).encode()
+    spec = {"enabled": True, "edits": [{"mixId": 1, "slots": {"4": 9},
+                                       "createIfMissing": False}]}
+    assert inventory.customize_rewrite(body, spec=spec) == (None, 0)
+
+
 def test_customize_legacy_runtime_file(monkeypatch, tmp_path):
     inp = _load("inputs", "customize")
     spec = _load("configs", "customize_spec")
