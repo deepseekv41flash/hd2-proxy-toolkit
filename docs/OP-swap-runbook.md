@@ -55,3 +55,14 @@ Move-Item D:\mod\release-test\archive\hd2proxy-v0.11.0-alpha.3-<日期> D:\mod\r
 
 - `hosts`、`certs`（证书到 12-12 有效）、`profiles\default.json`、`customizePut` 开关；
 - 换包只替换 `current\hd2proxy\` 这一个目录，**不要**动 `HD2ProxyStudio` 下的 runtime/captures/logs（取证资产）。
+
+## 5. 换包结果（2026-12-05 22:30 已完成）
+
+- `current` = **`0.12.1-alpha.1`**，引擎 pid 22776；旧包在 `archive\hd2proxy-v0.11.0-alpha.3-20261205\`。
+- `tools/verify_after_swap.py --expect-version 0.12.1-alpha.1` → **PASS 7 / WARN 0 / FAIL 0**（含 unlock 注入五连）。
+- **新能力已生效，后续取"实发 body"不再需要 capture**：
+  * `runtime\items_catalog\items_<ts>_<sha8>.json|.raw`（每次 items 目录首拉落盘，sha256 去重）；
+  * `runtime\customize_dump\customize_<ts>_+N.json`（**改写后实际发给客户端**的改装响应体）；
+  * `CUSTOMIZE PUT headers: 名字:长度:sha8` 日志行（签名/时间戳头观测，不含原值）；
+  * `hd2proxy replay-customize`（仅内存、默认 dry-run；本线结论已定，不再用于实验）。
+- 首个实测样本：items 落盘 sha=`376a6a77`，与 11-29 那份 capture **逐字节相同** ⇒ 运行时目录来源问题闭环。
