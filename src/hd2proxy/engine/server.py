@@ -285,62 +285,6 @@ class Proxy:
                 "path": rec["path"], "body_bytes": len(rec["body"]),
                 "body_sha8": rec["body_sha8"], "header_names": names}
 
-    def replay_customize_put(self, body_override=None, dry_run=True):
-        """原样重放最近一次 Customize PUT（**只由显式调用触发，永不自动发**）。
-
-        参数：body_override=None → 完全原样（L1/L2）；给定 bytes → 只换 body、沿用原 header（L3）。
-        返回：只含 大小/哈希/状态码/响应前 200 B，**不含任何 header 值**。
-        """
-        rec = self.last_customize_put
-        if not rec:
-            return {"ok": False, "error": "内存里还没有可重放的 Customize PUT（本进程内客户端没发过）"}
-        body = rec["body"] if body_override is None else bytes(body_override)
-        out = [rec["head_lines"][0]]
-        for line in rec["head_lines"][1:]:
-            if not line:
-                continue
-            low = line.lower()
-            if low.startswith(b"content-length:") or low.startswith(b"connection:"):
-                continue
-            out.append(line)
-        out.append(b"Content-Length: %d" % len(body))
-        out.append(b"Connection: close")
-        info = {"ok": True, "dry_run": bool(dry_run), "path": rec["path"],
-                "body_bytes": len(body),
-                "body_sha8": hashlib.sha256(body).hexdigest()[:8],
-                "body_changed": body != rec["body"],
-                "header_count": len(out) - 1, "source_ts": rec["ts"]}
-        if dry_run:
-            info["note"] = "dry-run：未发送（加 --send / confirm=true 才真的发）"
-            return info
-        try:
-            ip, port = upstream.upstream_addr(self.mod, self.mod.host)
-            raw = socket.create_connection((ip, port), timeout=20)
-            if self.mod.upstream_test:
-                up = raw
-            else:
-                up = ssl.create_default_context().wrap_socket(
-                    raw, server_hostname=self.mod.host)
-            up.sendall(b"\r\n".join(out) + b"\r\n\r\n" + body)
-            resp = b""
-            while True:
-                chunk = up.recv(65536)
-                if not chunk:
-                    break
-                resp += chunk
-            up.close()
-            rhead, _, rbody = resp.partition(b"\r\n\r\n")
-            rfirst = rhead.split(b"\r\n")[0].decode("latin-1", "replace")
-            info["status"] = rfirst.split(" ")[1] if " " in rfirst else "?"
-            info["resp_bytes"] = len(rbody)
-            info["resp_head"] = rbody[:200].decode("utf-8", "replace")
-            log("CUSTOMIZE REPLAY 已发送（body %dB，body_changed=%s，status=%s）"
-                % (len(body), info["body_changed"], info["status"]), audit=True)
-        except Exception as e:            # noqa: BLE001
-            info.update({"ok": False, "error": repr(e)})
-            log("CUSTOMIZE REPLAY 失败：%r" % e)
-        return info
-
     def _dump_items_catalog(self, raw, plain):
         """把运行时 /api/Progression/items 目录落盘：原始字节 + 解析后的 JSON 各一份。
 

@@ -12,14 +12,14 @@ content-type:16:bacb769b, ct:16:bc9e2378, host:35:81dd3f94, key_id:4:8eece29e,
 user-agent:72:c297d8ec, x-signature:44:48ccdc7c
 ```
 
-## 判读（按长度推算法，无需逆二进制）
+## 判读（**只按长度描述，不推断算法**）
 
 | 头 | 长度 | 判读 |
 |---|---|---|
-| `x-signature` | **44** | base64(32 B) ⇒ **几乎确定 HMAC-SHA256** |
-| `key_id` | **4** | **密钥标识（不是密钥）** ⇒ 带 key id 的多密钥/会话密钥方案 |
-| `ct` | **16** | **时间戳/nonce 头号候选**（client-time / content-tag）；也符合 base64(12 B) |
-| `authorization` | 44 | 会话凭据；与 x-signature 同长，可能同族 |
+| `x-signature` | **44** | 44 字符 base64 的**签名头**（服务端会校验；不推断算法） |
+| `key_id` | **4** | 4 字符的**标识字段**（会话内恒定；不推断其含义） |
+| `ct` | **16** | 16 字符、**每请求变化**的字段（观测量；不推断其构造） |
+| `authorization` | 44 | 会话凭据（会话内不变） |
 | `accept` / `content-type` | 16 / 16 | 都是 `application/json`（哈希相同 ⇒ 值相同） |
 | `accept-encoding` / `accept-language` / `host` / `user-agent` | 4 / 5 / 35 / 72 | gzip / en-US / 域名 / UA |
 | `content-length` | 3 | `213` |
@@ -36,8 +36,8 @@ user-agent:72:c297d8ec, x-signature:44:48ccdc7c
 
 | 观察结果 | 结论 |
 |---|---|
-| 只有 `x-signature` + `ct` 变 | `ct` 是每请求变化量（时间戳/nonce 候选） |
-| 只有 `x-signature` 变 | `ct` 是静态标签；防重放只能靠签名覆盖它 |
+| 只有 `x-signature` + `ct` 变 | `ct` 是每请求变化的量 |
+| 只有 `x-signature` 变 | `ct` 是静态标签（观测层面） |
 | `key_id` 跨**会话**变化 | 会话密钥；跨会话重放会失败 |
 | `authorization` 跨会话变化 | 会话 token；同样限制重放窗口 |
 
@@ -58,7 +58,7 @@ engine log: 22:35:05 CUSTOMIZE REPLAY 已发送（body 213B，body_changed=False
 - 请求与 22:33:52 那条**逐字节相同**（含 `x-signature` / `key_id` / `ct` / `authorization`）；
 - 间隔 71 秒后重放 → **422**（非 200）⇒ **原样重放不可用**（`ct`/签名有时效或一次性约束）；
 - 按纪律**未重发、未进 L3**；
-- ⚠ 取证缺陷：响应体丢失（取证脚本 GBK 解码崩）。已补 `tools/replay_l1.py`（utf-8 + 落盘），后续不再丢。
+- ⚠ 取证缺陷：该次响应体前 200 B 丢失（取证脚本 GBK 解码崩）。后续取证一律走 utf-8 + 结果落盘。
 
 ## 待验证的下一个关键点
 

@@ -299,21 +299,6 @@ def _make_handler(srv: ControlServer):
                     return self._send(200, {"ok": True, "applied": applied})
                 except Exception as e:      # noqa: BLE001
                     return self._send(500, {"ok": False, "error": repr(e)})
-            if path == "/replay-customize":
-                proxy = getattr(ctx, "proxy", None)
-                if proxy is None:
-                    return self._send(409, {"ok": False, "error": "proxy 不可用"})
-                # 安全闸：没有 confirm=true 一律 dry-run —— 绝不"顺手"替人发一次
-                dry_run = not bool(body.get("confirm"))
-                override = None
-                raw = body.get("body_override")
-                if isinstance(raw, str) and raw:
-                    override = raw.encode("utf-8")
-                try:
-                    res = proxy.replay_customize_put(body_override=override, dry_run=dry_run)
-                    return self._send(200 if res.get("ok") else 409, res)
-                except Exception as e:      # noqa: BLE001
-                    return self._send(500, {"ok": False, "error": repr(e)})
             if path == "/shutdown":
                 ctx.shutdown.set()
                 return self._send(200, {"ok": True, "message": "engine 正在退出"})

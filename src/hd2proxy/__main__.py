@@ -713,27 +713,16 @@ def cmd_shutdown(a):
 
 
 def cmd_replay_customize(a):
-    """原样重放最近一次 Customize PUT：**默认 dry-run**，加 --send 才真的发。"""
-    body = {}
-    if a.send:
-        body["confirm"] = True
-    if a.body_file:
-        try:
-            body["body_override"] = Path(a.body_file).read_text(encoding="utf-8")
-        except Exception as e:      # noqa: BLE001
-            print("读不到 body 文件：%r" % (e,))
-            return FAIL
+    """只读：查看内存里最近一次 Customize PUT 的摘要（大小/哈希/头名字列表）。
+
+    **不含任何发送能力**：本仓只做抓包/取证，不构造、不重放请求。
+    """
     try:
-        res = _api("/replay-customize", method="POST", body=body,
-                   url=a.url, token=a.token)
+        res = _api("/replay-customize", method="GET", url=a.url, token=a.token)
     except Exception as e:          # noqa: BLE001
-        print("重放请求失败：%r" % (e,))
+        print("读取失败：%r" % (e,))
         return FAIL
     _out(res)
-    if not res.get("ok"):
-        return FAIL
-    if not a.send:
-        print("（dry-run：没有发送。确认 header 指纹与 body 无误后，加 --send 才真的发）")
     return OK
 
 
@@ -855,12 +844,9 @@ def build_parser():
     p.add_argument("--json", action="store_true", help="输出结构化 JSON")
 
     p = sub.add_parser("replay-customize",
-                       help="原样重放最近一次 Customize PUT（默认 dry-run，--send 才发）")
+                       help="只读：查看内存里最近一次 Customize PUT 的摘要（不发送、不改写）")
     p.add_argument("--url", default="")
     p.add_argument("--token", default="")
-    p.add_argument("--send", action="store_true", help="真的发送（默认只打印摘要）")
-    p.add_argument("--body-file", dest="body_file", default="",
-                   help="L3 用：替换 body（沿用原 header）")
 
     for name, helptext in (("status", "读运行中引擎的状态"),
                            ("verify", "三连验收（TLS/CRL/Status）"),

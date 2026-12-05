@@ -1,4 +1,7 @@
-"""DSH-REPLAY-CUSTOMIZE-V1：头指纹不泄值 / 完整请求只在内存 / 重放默认 dry-run。"""
+"""头指纹 / 内存摘要：只做取证，**不含发送能力**。
+
+本仓的产品边界：抓得到、看得清、不改坏。重放/构造请求不属于本仓能力。
+"""
 
 import json
 import types
@@ -43,50 +46,6 @@ def test_remember_and_summary_hide_header_values():
     assert "abcdef" not in json.dumps(s)       # 摘要里绝不出现头的值
 
 
-def test_replay_without_record_is_error():
-    p = _fake_proxy()
-    res = srv.Proxy.replay_customize_put(p, dry_run=True)
-    assert res["ok"] is False and "error" in res
-
-
-def test_replay_dry_run_never_opens_socket(monkeypatch):
-    import socket
-
-    p = _fake_proxy()
-    srv.Proxy._remember_customize_put(p, "PUT", PATH, _head(), b"{}")
-
-    def boom(*a, **k):
-        raise AssertionError("dry-run 不该建立任何连接")
-
-    monkeypatch.setattr(socket, "create_connection", boom)
-    res = srv.Proxy.replay_customize_put(p, dry_run=True)
-    assert res["ok"] is True and res["dry_run"] is True
-    assert res["header_count"] >= 1 and res["body_changed"] is False
-
-
-def test_replay_body_override_marks_changed():
-    p = _fake_proxy()
-    srv.Proxy._remember_customize_put(p, "PUT", PATH, _head(), b"{}")
-    res = srv.Proxy.replay_customize_put(p, body_override=b'{"b":2}', dry_run=True)
-    assert res["body_changed"] is True and res["body_bytes"] == 7
-
-
-def test_cli_default_is_dry_run(monkeypatch):
-    from hd2proxy import __main__ as cli
-
-    seen = {}
-
-    def fake_api(path, method="GET", body=None, token=None, url=None, timeout=90):
-        seen["path"] = path
-        seen["body"] = body
-        return {"ok": True, "dry_run": True}
-
-    monkeypatch.setattr(cli, "_api", fake_api)
-    monkeypatch.setattr(cli, "_out", lambda obj: None)
-
-    # 默认（不带 --send）：不带 confirm ⇒ 控制面走 dry-run
-    rc = cli.cmd_replay_customize(types.SimpleNamespace(send=False, body_file="", url="", token=""))
-    assert rc == cli.OK and "confirm" not in (seen["body"] or {})
-    # --send 才带 confirm
-    cli.cmd_replay_customize(types.SimpleNamespace(send=True, body_file="", url="", token=""))
-    assert seen["body"]["confirm"] is True
+def test_no_send_capability_in_engine():
+    """产品边界：本仓**不提供**重放/发送能力（该能力已移除）。"""
+    assert not hasattr(srv.Proxy, "replay_customize_put")

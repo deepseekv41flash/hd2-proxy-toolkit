@@ -23,7 +23,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-DEFAULT_EXE = r"D:\mod\release-test\current\hd2proxy\hd2proxy.exe"
+# 默认不写死任何本机路径：优先环境变量，其次要求显式 --exe（见 main 里的校验）。
+DEFAULT_EXE = os.environ.get("HD2PROXY_EXE", "")
 DEFAULT_STATE = Path(os.environ.get("LOCALAPPDATA", "")) / "HD2ProxyStudio"
 
 RESULTS = []
@@ -42,12 +43,19 @@ def http_json(url, timeout=3.0):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="换包后只读自动验收")
-    ap.add_argument("--exe", default=DEFAULT_EXE, help="换包后的 hd2proxy.exe 路径")
-    ap.add_argument("--expect-version", default="0.12.0-alpha.3")
+    ap.add_argument("--exe", default=DEFAULT_EXE,
+                    help="换包后的 hd2proxy.exe 路径（也可用环境变量 HD2PROXY_EXE）")
+    ap.add_argument("--expect-version", default="",
+                    help="期望版本；留空则只打印不比对")
     ap.add_argument("--state-dir", default=str(DEFAULT_STATE))
     ap.add_argument("--port", type=int, default=17897)
     a = ap.parse_args(argv)
     state = Path(a.state_dir)
+
+    if not a.exe:
+        print("缺少 --exe：请给出 hd2proxy.exe 的路径，或设置环境变量 HD2PROXY_EXE。")
+        print("  例：python tools/verify_after_swap.py --exe <换包目录>/hd2proxy/hd2proxy.exe")
+        return 2
 
     # ---- 1) 包版本 ----
     try:
@@ -58,8 +66,11 @@ def main(argv=None):
         ver = ""
         record("1-包版本", "FAIL", "运行 %s 失败：%r" % (a.exe, e))
     if ver:
-        record("1-包版本", "PASS" if ver == a.expect_version else "FAIL",
-               "%s（期望 %s）" % (ver, a.expect_version))
+        if not a.expect_version:
+            record("1-包版本", "PASS", "%s（未指定期望版本，仅打印）" % ver)
+        else:
+            record("1-包版本", "PASS" if ver == a.expect_version else "FAIL",
+                   "%s（期望 %s）" % (ver, a.expect_version))
 
     # ---- 2) 进程 / 控制面 ----
     engine_json = {}
