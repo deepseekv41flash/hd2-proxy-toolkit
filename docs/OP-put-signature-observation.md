@@ -1,0 +1,49 @@
+# Customize PUT 请求头观测（2026-12-05 22:33:52，只读）
+
+> 新包 `0.12.1-alpha.1` 的 `_header_fingerprint()` 产出：**只有 名字:值长度:值sha8，没有原值**。
+> 这一步**没有向服务端发任何请求**（只观测客户端自己发出的 PUT）。
+
+## 原始日志行
+
+```
+22:33:52 CUSTOMIZE PUT headers: accept:16:bacb769b, accept-encoding:4:c8d77bf4, 
+accept-language:5:5c49f88d, authorization:44:c39a8353, content-length:3:d48ff4b2, 
+content-type:16:bacb769b, ct:16:bc9e2378, host:35:81dd3f94, key_id:4:8eece29e, 
+user-agent:72:c297d8ec, x-signature:44:48ccdc7c
+```
+
+## 判读（按长度推算法，无需逆二进制）
+
+| 头 | 长度 | 判读 |
+|---|---|---|
+| `x-signature` | **44** | base64(32 B) ⇒ **几乎确定 HMAC-SHA256** |
+| `key_id` | **4** | **密钥标识（不是密钥）** ⇒ 带 key id 的多密钥/会话密钥方案 |
+| `ct` | **16** | **时间戳/nonce 头号候选**（client-time / content-tag）；也符合 base64(12 B) |
+| `authorization` | 44 | 会话凭据；与 x-signature 同长，可能同族 |
+| `accept` / `content-type` | 16 / 16 | 都是 `application/json`（哈希相同 ⇒ 值相同） |
+| `accept-encoding` / `accept-language` / `host` / `user-agent` | 4 / 5 / 35 / 72 | gzip / en-US / 域名 / UA |
+| `content-length` | 3 | `213` |
+
+## 这一次 PUT 本身（客户端自发，已被服务端接受）
+
+- body 213 B：`mixId = 2852344585`（不是 LAS-22），`customizations[0].slots` 8 个槽全有值；
+- 22:33:53 的 GET 里该武器返回**完全相同**的 slots ⇒ **PUT 返回成功并持久化**；
+- 原始 body 备份：`%LOCALAPPDATA%\HD2ProxyStudio\captures\req_PUT_eed90a78_api_Progression_Items_Customize_v2.json`。
+
+## 还缺什么：需要**第二个 PUT 样本**
+
+拿两次指纹逐头对比哈希，就能判定每个头是否每次变化：
+
+| 观察结果 | 结论 |
+|---|---|
+| 只有 `x-signature` + `ct` 变 | `ct` 是每请求变化量（时间戳/nonce 候选） |
+| 只有 `x-signature` 变 | `ct` 是静态标签；防重放只能靠签名覆盖它 |
+| `key_id` 跨**会话**变化 | 会话密钥；跨会话重放会失败 |
+| `authorization` 跨会话变化 | 会话 token；同样限制重放窗口 |
+
+## L1（原样重放）执行前清单
+
+1. 原始 body 已备份（见上）；**重放会覆盖该武器当前配装**（本次为同值覆盖）；
+2. 只发一次；发完立刻停、回报；
+3. 200/空响应 ⇒ 无严格防重放；**非 200 或 `10002026` ⇒ 立即停**，不试 L3；
+4. ⚠ 重放依赖**当前引擎进程内存**里的 `last_customize_put`；引擎重启后需客户端重发一次 PUT 重新捕获。
