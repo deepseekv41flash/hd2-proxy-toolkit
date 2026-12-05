@@ -81,9 +81,13 @@ def _now() -> str:
 
 
 def _norm_record(it, src) -> dict:
+    raw = it.get("customizations") if isinstance(it, dict) else None
+    lens = [len(c.get("slots") or []) for c in raw] if isinstance(raw, list) else []
     return {"modes": [_int(v, 0) for v in (it.get("modes") or [])][:4],
             "activeIndex": _int(it.get("activeIndex"), 0),
-            "customizations": _norm_customs(it.get("customizations")),
+            "customizations": _norm_customs(raw),
+            # 规范化会把短数组补零 ⇒ 原始长度必须单独留证（否则"长度不是 8"永远看不出来）
+            "lens": lens,
             "src": src, "ts": _now()}
 
 
@@ -169,6 +173,7 @@ def plan(body, spec, cache):
         base = {"modes": list(cached.get("modes") or []),
                 "activeIndex": _int(cached.get("activeIndex"), 0),
                 "customizations": _norm_customs(cached.get("customizations")),
+                "lens": list(cached.get("lens") or []),      # ★ 原始槽长要跟着 base 走
                 "src": cached.get("src") or "get", "ts": cached.get("ts")}
     else:
         # 闸 2：**完全没有**这把武器的观测记录 ⇒ 不碰（我们不知道它有哪些槽值，
@@ -204,37 +209,51 @@ def plan(body, spec, cache):
         targets = customs
 
     baseline = {(c["index"], i): v for c in customs for i, v in enumerate(c["slots"])}
-    changed = None
+    changes = []                     # [(槽下标, 旧值, 新值), ...] —— 支持一次改多个槽
     for c in targets:
         for key, val in (edit.get("slots") or {}).items():
             idx, oid = _int(key, -1), _int(val, 0)
             if not (0 <= idx < SLOT_COUNT) or oid <= 0:
                 continue
             if c["slots"][idx] != oid:
-                changed = (idx, c["slots"][idx], oid)
+                changes.append((idx, c["slots"][idx], oid))
                 c["slots"][idx] = oid
-    if changed is None:
+    if not changes:
         return None, R_NOCHANGE
 
-    slot_idx = changed[0]
+    changed_idx = {c[0] for c in changes}
+    # 反向防护：baseline 里任何 preset 的**原始**槽数组长度不是 8 ⇒ 数据形状不对，拒绝
+    if any(int(n) != SLOT_COUNT for n in (base.get("lens") or [SLOT_COUNT])):
+        return None, R_ASSERT
+    # 反向防护：body 自报的 customizations 与缓存不一致（非目标槽）⇒ 我们的 baseline 可能过期，
+    # 宁可不写也不要用过期数据整体回写（闸 2 的同类风险，只是触发条件更隐蔽）。
+    _cfg_idx = {_int(k, -1) for k in (edit.get("slots") or {})}
+    if ("customizations" in doc and isinstance(cached, dict)
+            and cached.get("customizations") and _int(cached.get("mixId", mix), mix) == mix):
+        _b = slots_of_record({"customizations": _norm_customs(doc.get("customizations")),
+                              "activeIndex": _int(doc.get("activeIndex"), 0)})
+        _c = slots_of_record(cached)
+        if any(_b[i] != _c[i] for i in range(SLOT_COUNT) if i not in _cfg_idx):
+            return None, R_ASSERT
     if fresh:
         # 新建分支的硬形状断言（没有 baseline 可用）
         if len(customs) != 1 or _int(customs[0].get("index"), -1) != 0:
             return None, R_ASSERT
-        if any(v for i, v in enumerate(customs[0]["slots"]) if i != slot_idx):
+        if any(v for i, v in enumerate(customs[0]["slots"]) if i not in changed_idx):
             return None, R_ASSERT
-    # 闸 3：除目标槽外，每个槽都必须与 baseline 完全一致；长度也必须仍是 8
+    # 闸 3：除**被改的槽**外，每个槽都必须与 baseline 完全一致；长度也必须仍是 8
     for c in customs:
         if len(c["slots"]) != SLOT_COUNT:
             return None, R_ASSERT
         for i, v in enumerate(c["slots"]):
-            if i == slot_idx:
+            if i in changed_idx:
                 continue
             if baseline.get((c["index"], i)) != v:
                 return None, R_ASSERT
     after = {"modes": list(base["modes"]), "activeIndex": active, "customizations": customs}
     return ({"mixId": mix, "doc": doc, "before": base, "after": after,
-             "slot": slot_idx, "from": changed[1], "to": changed[2],
+             "changes": [{"slot": i, "from": f, "to": t} for i, f, t in changes],
+             "slot": changes[0][0], "from": changes[0][1], "to": changes[0][2],
              "cache_src": base.get("src"), "cache_ts": base.get("ts")}, R_OK)
 
 

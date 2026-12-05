@@ -170,3 +170,45 @@ def test_heatsink_slot_index_is_documented_as_zero_based():
     assert las22[cp.SLOT_HEATSINK] == 0x53120A73
     text = cp.fmt_slots(las22)
     assert "4:0x53120A73(1393691251)" in text
+
+
+def test_multi_slot_edit_is_applied_and_neighbours_preserved():
+    """★ 多槽（一次改 2+ 个槽）必须生效，且未指定的槽保持 baseline。
+
+    旧实现只记录"最后一处改动"，于是断言闸把其它被改的槽当成异常 ⇒ 多槽 edit 全被拒（R_ASSERT）。
+    """
+    cache = _cache_with([11, 22, 33, 44, 55, 0, 0, 0])
+    spec = {"enabled": True, "edits": [{"mixId": MIX, "slots": {"0": 777, "4": 999}}]}
+    new_body, info, reason = cp.apply(_put_body(), spec, cache)
+    assert reason == cp.R_OK and new_body is not None
+    assert json.loads(new_body)["customizations"][0]["slots"] == [777, 22, 33, 44, 999, 0, 0, 0]
+    assert {c["slot"] for c in info["changes"]} == {0, 4}
+    # 三槽同样有效
+    spec3 = {"enabled": True, "edits": [{"mixId": MIX, "slots": {"0": 1, "1": 2, "4": 3}}]}
+    nb3, info3, r3 = cp.apply(_put_body(), spec3, cache)
+    assert r3 == cp.R_OK
+    assert json.loads(nb3)["customizations"][0]["slots"] == [1, 2, 33, 44, 3, 0, 0, 0]
+    assert len(info3["changes"]) == 3
+
+
+def test_reverse_body_tamper_on_other_slot_is_rejected():
+    """反向①：body 自报的非目标槽与缓存不一致 ⇒ 视为 baseline 过期，拒绝（R_ASSERT）。"""
+    cache = {}
+    cp.remember(cache, {"items": [{"mixId32": MIX, "modes": [0, 0, 1, 0], "activeIndex": 0,
+                                  "customizations": [{"index": 0,
+                                                      "slots": [11, 22, 33, 44, 55, 0, 0, 0]}]}]})
+    tampered = [11, 22, 999999, 44, 55, 0, 0, 0]        # 改的是 slot2（非目标）
+    body = _put_body(customizations=[{"index": 0, "slots": tampered}])
+    new_body, _info, reason = cp.apply(body, _spec(), cache)
+    assert new_body is None and reason == cp.R_ASSERT
+
+
+def test_reverse_baseline_slot_array_length_must_be_eight():
+    """反向②：baseline 的槽数组**原始**长度不是 8 ⇒ 拒绝（规范化补零不能掩盖形状异常）。"""
+    spec = _spec()
+    for slots, expect_ok in (([1, 2, 3], False), ([1, 2, 3, 4, 5, 0, 0, 0], True)):
+        cache = {}
+        cp.remember(cache, {"items": [{"mixId32": MIX, "modes": [0, 0, 1, 0], "activeIndex": 0,
+                                      "customizations": [{"index": 0, "slots": slots}]}]})
+        new_body, _info, reason = cp.apply(_put_body(), spec, cache)
+        assert (reason == cp.R_OK) is expect_ok, (slots, reason)

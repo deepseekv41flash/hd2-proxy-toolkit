@@ -433,9 +433,13 @@ class Proxy:
                         self._customize_put_backup(_put_orig, _put_info)
                         # 日志必须打**完整 8 槽**（十六进制 + 十进制）：一旦下标错位，
                         # 看日志第一眼就能发现，而不是等面板数字不对再猜。下标一律 0-based。
-                        log("CUSTOMIZE PUT mixId=%d 槽下标=%d(0-based) %s → %s（全量记录改写后转发）"
-                            % (_put_info["mixId"], _put_info["slot"],
-                               _put_info["from"], _put_info["to"]), audit=True)
+                        _chg = _put_info.get("changes") or [{"slot": _put_info["slot"],
+                                                             "from": _put_info["from"],
+                                                             "to": _put_info["to"]}]
+                        log("CUSTOMIZE PUT mixId=%d %s（全量记录改写后转发）"
+                            % (_put_info["mixId"],
+                               ", ".join("槽%d(0-based) %s → %s" % (c["slot"], c["from"], c["to"])
+                                         for c in _chg)), audit=True)
                         log("  前: %s" % customize_put_hook.fmt_slots(
                             customize_put_hook.slots_of_record(_put_info.get("before"))), audit=True)
                         log("  后: %s" % customize_put_hook.fmt_slots(
