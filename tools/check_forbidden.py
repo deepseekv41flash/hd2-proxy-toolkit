@@ -13,9 +13,13 @@ r"""提交前自查（公开仓纪律）。
 历史模式（发布前建议跑一次）：
   python tools/check_forbidden.py --history     # 扫 git 全历史的每个 blob（只做 A/B）
 
+产物集合模式（回答「已发布资产里有没有」；与解包逐项扫互补：一个证当前，一个证从未）：
+  python tools/check_forbidden.py --ship-set <tag>   # 只扫打包输入集：src/ + data/ + 两个入口脚本（A + B）
+
 用法：
   python tools/check_forbidden.py               # 工作区：A + B + C
   python tools/check_forbidden.py --history     # 全历史：A + B
+  python tools/check_forbidden.py --ship-set v0.12.1-alpha.1  # 产物输入集：A + B
   python tools/check_forbidden.py --extra a,b   # 临时补词
 """
 
@@ -182,10 +186,56 @@ def check_history(words, verbose):
         if verbose and i % 500 == 0:
             print("    …已扫 %d/%d" % (i, len(shas)), flush=True)
     return hits, None
+SHIP_INPUTS = ["src", "data", "tools/pyinstaller_entry.py",
+               "tools/pyinstaller_gui_entry.py"]
+
+
+def ship_set_files(ref):
+    """该 ref 下的打包输入集，由 tools/build_dist.py 的 SPEC/stage_data 定义。
+
+    打包只消费三样：src/（PyInstaller pathex + Analysis）、data/（datas + stage_data）、
+    两个入口脚本。docs/ 不在此集合内 —— 这是"产物结构性不可能含某内容"的判据，
+    与"解包逐项扫"互补：后者证当前，前者证从未。
+    """
+    verify = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet",
+                             ref + "^{commit}"], capture_output=True)
+    if verify.returncode != 0:
+        return None, "ref 不存在：%s" % ref
+    out = subprocess.run(["git", "-C", str(ROOT), "ls-tree", "-r", "--name-only",
+                          ref, "--"] + SHIP_INPUTS, capture_output=True)
+    if out.returncode != 0:
+        return None, "git ls-tree 失败：%s" % ref
+    return [ln for ln in out.stdout.decode("utf-8", "ignore").splitlines() if ln.strip()], ""
+
+
+def check_ship_set(ref, words):
+    hash_targets = {}
+    for w in words:
+        b = w.encode()
+        hash_targets[hashlib.sha256(b).hexdigest()[:8]] = ("sha8", w)
+        hash_targets[hashlib.sha256(b).hexdigest()[:16]] = ("sha16", w)
+    files, err = ship_set_files(ref)
+    if err:
+        return None, err
+    problems, scanned, skipped = [], 0, 0
+    for path in files:
+        blob = subprocess.run(["git", "-C", str(ROOT), "cat-file", "blob",
+                               "%s:%s" % (ref, path)], capture_output=True)
+        if blob.returncode != 0 or len(blob.stdout) > HISTORY_MAX_BYTES:
+            skipped += 1
+            continue
+        scanned += 1
+        for kind, val in scan_text(blob.stdout.decode("utf-8", "ignore"), words, hash_targets):
+            problems.append((path, kind, val))
+    return {"ref": ref, "files": files, "scanned": scanned,
+            "skipped": skipped, "problems": problems}, ""
+
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="提交前自查（A 正查 / B 哈希反查 / C 文档 8hex 反查）")
+    ap.add_argument("--ship-set", default="", metavar="REF",
+                    help="只扫该 ref 的打包输入集（src/ + data/ + 两个入口脚本），证产物'结构性不含'")
     ap.add_argument("--extra", default="", help="附加词，逗号分隔（只用于本次检查）")
     ap.add_argument("--history", action="store_true", help="扫 git 全历史每个 blob（只做 A/B）")
     ap.add_argument("--verbose", action="store_true")
@@ -210,6 +260,25 @@ def main(argv=None):
         for sha, path, kind, val in hits[:40]:
             print("   %s  %-8s  %-46s  (%s)" % (sha[:10], kind, path[:46], val))
         return 1
+
+    if a.ship_set:
+        res, err = check_ship_set(a.ship_set, words)
+        if err:
+            print("!! " + err)
+            return 2
+        n_src = sum(1 for p in res["files"] if p.startswith("src/"))
+        n_data = sum(1 for p in res["files"] if p.startswith("data/"))
+        n_entry = len(res["files"]) - n_src - n_data
+        print("打包输入集（%s）= src/ %d + data/ %d + 入口脚本 %d，共 %d 个文件；扫描 %d、跳过 %d"
+              % (res["ref"], n_src, n_data, n_entry, len(res["files"]),
+                 res["scanned"], res["skipped"]))
+        if res["problems"]:
+            print("!! 打包输入集内发现 %d 处命中：" % len(res["problems"]))
+            for path, kind, val in res["problems"][:40]:
+                print("   [%s] %-50s %s" % (kind, path[:50], val))
+            return 1
+        print("OK  打包输入集内禁止词/哈希指纹 0 命中；docs/ 不在集合内 → 该产物结构性不含")
+        return 0
 
     problems = check_worktree(words, a.verbose)
     unknown = check_hex_surface(a.verbose)

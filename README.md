@@ -308,6 +308,9 @@ python tools/check_forbidden.py
   小字符集词的 sha8 可被秒级反查，**记指纹等于公布原值**）/ **C 文档 8hex 反查**
   （`*.md` 里每个 8 位 hex 都必须可解释：全数字/掩码/仓库内容 sha8/`tools/hex_allow.txt`）。
 - 发布前再跑一次全历史：`python tools/check_forbidden.py --history`（历史不重写，仅作记录判断）。
+- 回答"**已发布产物里有没有**"用打包输入集模式：`python tools/check_forbidden.py --ship-set <tag>`
+  —— 只扫打包真正消费的 `src/` + `data/` + 两个入口脚本（PyInstaller 与 `stage_data` 的全部输入），
+  与"解包逐项扫"互补：后者证当前产物，前者证从未进过。
 - 有命中就退出码 `1` —— **红的不许提交/不许发布**。**检测器是底线，不是通行证。**
 - 为什么：本仓不承载任何"算法 / 密钥 / 派生推导"类内容；这类东西一旦公开就是不可撤回的分发。
 
