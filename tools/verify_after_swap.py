@@ -94,12 +94,18 @@ def main(argv=None):
         record("3-启动审计", "FAIL", "读不到 proxy.log：%r" % e)
     if lines:
         # 启动横幅（hd2proxy engine ... listen=）是**分界**而不是起点：
-        # 两条审计行打在它**之前**，UNLOCK 各行打在它**之后** ⇒ 取 [banner-20, 末尾]
+        # 两条审计行打在它**之前**，UNLOCK 各行打在它**之后**。
+        # 起点必须取"上一次 engine 退出" —— 用 banner-20 会把**上一局尾部**算进来（实测踩过：
+        # 新启动块只有 10 行时，上一局的 +55 那几行落进窗口 ⇒ unlock 五项假阳性）。
         banner = 0
         for i, ln in enumerate(lines):
             if "hd2proxy engine" in ln and "listen=" in ln:
                 banner = i
         start = max(0, banner - 20)
+        for i in range(banner, -1, -1):
+            if "engine 退出" in lines[i] or "engine 启动" in lines[i]:
+                start = i
+                break
         boot = lines[start:]
         has_side = any("改装显示改写（响应侧）" in ln for ln in boot)
         has_put = any("改装写入（请求侧 PUT）" in ln for ln in boot)
