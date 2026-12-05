@@ -1,6 +1,6 @@
 # Changelog
 
-## 未发布（2026-12-05）— 新：运行时 items 目录落盘 / 改装响应体拆解工具 + 两篇取证
+## v0.12.0-alpha.3（2026-12-05）— 修：customizePut 多槽；新：运行时 items 目录落盘 + 三件只读取证
 
 
 - **运行时 `/api/Progression/items` 目录落盘**（`engine/server.py::_dump_items_catalog`，挂在 `ITEMS_PATH` 分支）：原始字节 + 解析 JSON 各一份写到 `runtime/items_catalog/`；sha256 去重、只读旁路、异常不打断请求。
@@ -11,7 +11,8 @@
   * `docs/OP-items-catalog-las22-diff.md`：LAS-22(`2112173638`) vs 可改装对照(`4101644410`) 的 items 行逐字段 diff；结论 **items 行没有可改装开关**（9 个共同字段仅 `tags`/`buyPrice` 有差异，而这两种取值在可改装武器里分别有 25/7 把）；`cat` 均为 1、`parentId` 均为空。
   * `docs/OP-customize-get-body-forensics.md`：LAS-22 在 Customize/v2 响应里**有条目**，但 `customizations: []`（有记录、无预设），且**不是** `inject_customizations` 补的（前后逐字节相同）；更正"LAS-22 没有改装条目"的旧前提。
 - 单测 +2（items 目录落盘幂等 / gzip 原始字节保留）；全量 **832 passed**。
-- 版本未动（`0.12.0-alpha.2` 保持未打 tag，发版由协调线裁决）。
+- 另含 `e665dee`：`customizePut` 多槽修复（一次改 2+ 个槽；闸 3 豁免整个改动集合 + 两条反向防护），832 passed。
+- 规则：纯 bug 修 + 工程产出副产物只动 `alpha.N`：`0.12.0-alpha.2` → **`0.12.0-alpha.3`**（未打 tag，发版由协调线裁决）。
 
 ## v0.12.0-alpha.2（2026-12-02）— 修：响应侧改装改写对「记录存在但预设为空」无效；route B 定性
 
