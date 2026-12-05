@@ -259,3 +259,47 @@ def test_rewritten_customize_body_is_dumped(tmp_path, monkeypatch):
     files = list(dumpdir.glob("customize_*_+1.json"))
     assert len(files) == 1
     assert json.loads(files[0].read_text(encoding="utf-8"))["items"][0]["mixId32"] == 2112173638
+
+
+def test_runtime_items_catalog_is_dumped(tmp_path, monkeypatch):
+    """★ 判定"可改装开关"只能用运行时目录：必须落盘（原始字节 + 解析 JSON 各一份）。
+
+    离线 data/sources/progression_item_catalog.json 是旧 build 快照（3020 行、不含 LAS-22），
+    所以运行时这份是唯一权威来源，不能只留在内存里。
+    """
+    import types
+    from hd2proxy.engine import server as srv
+
+    dumpdir = tmp_path / "items_catalog"
+    monkeypatch.setattr(srv.paths, "ITEMS_CATALOG_DIR", dumpdir)
+    doc = [{"itemId": 2112173638, "mixId": 2112173638, "progressionCategory": 1, "tags": []},
+           {"itemId": 4101644410, "mixId": 4101644410, "progressionCategory": 1, "tags": []}]
+    plain = json.dumps(doc).encode()
+    fake = types.SimpleNamespace(_items_catalog_sha="")
+    srv.Proxy._dump_items_catalog(fake, plain, plain)     # 不构造真 Proxy，只测该方法
+    raw_files = list(dumpdir.glob("items_*.raw"))
+    json_files = list(dumpdir.glob("items_*.json"))
+    assert len(raw_files) == 1 and len(json_files) == 1
+    assert raw_files[0].read_bytes() == plain            # 原始字节逐字节保留
+    got = json.loads(json_files[0].read_text(encoding="utf-8"))
+    assert len(got) == 2 and got[0]["mixId"] == 2112173638
+    # 同一内容再来一次：跳过（幂等；轮询多次不该刷一堆文件）
+    srv.Proxy._dump_items_catalog(fake, plain, plain)
+    assert len(list(dumpdir.glob("items_*.json"))) == 1
+
+
+def test_items_catalog_dump_keeps_gzip_raw(tmp_path, monkeypatch):
+    """上游发 gzip 时：.raw 存原始 gzip 字节，.json 存解压后的目录。"""
+    import gzip
+    import types
+    from hd2proxy.engine import server as srv
+
+    dumpdir = tmp_path / "items_catalog"
+    monkeypatch.setattr(srv.paths, "ITEMS_CATALOG_DIR", dumpdir)
+    plain = json.dumps([{"mixId": 7, "progressionCategory": 1}]).encode()
+    gz = gzip.compress(plain)
+    fake = types.SimpleNamespace(_items_catalog_sha="")
+    srv.Proxy._dump_items_catalog(fake, gz, plain)
+    assert list(dumpdir.glob("items_*.raw"))[0].read_bytes() == gz
+    got = json.loads(list(dumpdir.glob("items_*.json"))[0].read_text(encoding="utf-8"))
+    assert got[0]["mixId"] == 7

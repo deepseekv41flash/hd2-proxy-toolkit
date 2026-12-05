@@ -120,6 +120,10 @@ CUSTOMIZE_STATE = RUNTIME / "customize_inject.json"
 # 响应侧改写后**实际发给客户端的 body** 落盘目录（审计用；只信日志行会漏掉
 # "日志说改了、客户端没接受"这种情形）
 CUSTOMIZE_DUMP_DIR = RUNTIME / "customize_dump"
+# 运行时 /api/Progression/items 目录落盘（原始字节 + 解析后的 JSON 各一份）。
+# 离线 data/sources/progression_item_catalog.json 是旧 build 快照（3020 行、不含 LAS-22），
+# 判定"可改装开关"/做逐字段 diff 只能用这份运行时目录。
+ITEMS_CATALOG_DIR = RUNTIME / "items_catalog"
 # DSH-WRITE-CUSTOMIZE-V1：**请求侧**改写 PUT /api/Progression/Items/Customize/v2
 #   （响应侧那个只影响一次读取，实测不生效；这里改的是客户端发出去的那条写请求，
 #     服务端会把我们的值存下来 ⇒ 重启后仍在）

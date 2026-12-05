@@ -14,6 +14,7 @@ M1 新增：
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -180,6 +181,8 @@ class Proxy:
         self.stats = {"tls": 0, "req": 0, "deny": 0, "rewrite": 0}
         # v0.10.1-alpha.5：战团条目缓存的「上次报过的条数」（避免每个 SeasonPass 请求都刷日志）
         self._warbond_seen = 0
+        # 运行时 items 目录落盘的 sha256（同内容不重复落；引擎重启后重新落一份）
+        self._items_catalog_sha = ""
         # DSH-WRITE-CUSTOMIZE-V1：GET 里看到的每把武器的完整改装记录（写回时补全用）
         self.customize_cache = {}
         # 只放行本机来源（回环 + 本机各网卡 IP）。算一次就够，别每条连接都解析一遍。
@@ -226,6 +229,33 @@ class Proxy:
             log("CUSTOMIZE 已发出响应体落盘 → %s（%d B）" % (fp, len(raw)), audit=True)
         except Exception as e:                    # noqa: BLE001 - 落盘失败不该断请求
             log("⚠ CUSTOMIZE 响应体落盘失败（继续发送）：%r" % e)
+
+    def _dump_items_catalog(self, raw, plain):
+        """把运行时 /api/Progression/items 目录落盘：原始字节 + 解析后的 JSON 各一份。
+
+        只读旁路：不参与改写、不影响转发内容；失败只记日志。
+        按 sha256 去重 —— 同一份目录被轮询多次只落一次（内容变了才再落）。
+        用途：离线目录是旧 build 快照（3020 行、不含新武器），
+        判定"可改装开关"/做逐字段 diff 只能用这份运行时目录。
+        """
+        try:
+            body = plain if isinstance(plain, (bytes, bytearray)) else bytes(plain)
+            sha = hashlib.sha256(body).hexdigest()
+            if sha == self._items_catalog_sha:
+                return
+            doc = json.loads(body)
+            n = len(doc) if isinstance(doc, list) else -1
+            d = paths.ITEMS_CATALOG_DIR
+            d.mkdir(parents=True, exist_ok=True)
+            stem = "items_%s_%s" % (time.strftime("%Y%m%dT%H%M%S"), sha[:8])
+            p_raw = d / (stem + ".raw")
+            p_raw.write_bytes(raw if isinstance(raw, (bytes, bytearray)) else bytes(raw))
+            p_json = d / (stem + ".json")
+            p_json.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+            self._items_catalog_sha = sha
+            log("ITEMS 运行时目录已落盘 → %s（%d 行，sha=%s）" % (p_json, n, sha[:8]), audit=True)
+        except Exception as e:                # noqa: BLE001 - 落盘失败不该断请求
+            log("⚠ ITEMS 目录落盘失败（继续转发）：%r" % e)
 
     def _customize_put_backup(self, orig_body, info):
         """写前备份：该武器的完整原始记录 + 当时用的缓存快照（JSONL，可据此还原）。
@@ -639,6 +669,8 @@ class Proxy:
                 elif (not self.mod.passthrough) and paths.ITEMS_PATH in path and rbody:
                     # DSH_GWE_ITEMS_V1：往服务端物品目录里补一条（克隆同族记录，改 itemId/mixId）
                     plain, was_gz = httpio.maybe_gunzip(rbody, rhdrs)
+                    # 只读旁路：运行时目录落盘（离线目录已过期，判定只能用这份）
+                    self._dump_items_catalog(rbody, plain)
                     # 一键解锁：缓存**运行时客户端目录**（离线目录是子集，不能用于"解锁全部"）
                     if self._unlock_all_enabled():
                         try:
