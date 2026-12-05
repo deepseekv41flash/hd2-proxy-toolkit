@@ -294,6 +294,20 @@ hosts 被加速器注释（`#uu_acc` / `#g_acc`）时，总览页红条、系统
 - `Mission/Session` 类会话恢复端点有校验（`errorCode 8012016`），不要承诺重连可用。
 
 
+## 提交前自查（公开仓纪律）
+
+本仓是**公开仓**（有公开 Release）。提交前请跑一次：
+
+```bash
+python tools/check_forbidden.py
+```
+
+- 词表**不入库**：放本地未跟踪文件 `.git/info/forbidden.txt`（每行一个词），
+  或用环境变量 `HD2_FORBIDDEN=a,b,c`；也可临时 `--extra a,b`。
+- 有命中就退出码 `1` —— **红的不许提交**。
+- 为什么：本仓不承载任何"算法 / 密钥 / 派生推导"类内容；这类东西一旦公开就是不可撤回的分发。
+
+
 ## 许可
 
 MIT（见 [LICENSE](LICENSE)）。代码与数据来自本人研究仓库，未包含任何游戏资产。
