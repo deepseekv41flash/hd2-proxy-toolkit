@@ -6,13 +6,16 @@
 ## 原始日志行
 
 ```
-22:33:52 CUSTOMIZE PUT headers: accept:16:bacb769b, accept-encoding:4:c8d77bf4, 
-accept-language:5:5c49f88d, authorization:44:c39a8353, content-length:3:d48ff4b2, 
-content-type:16:bacb769b, ct:16:bc9e2378, host:35:81dd3f94, key_id:4:8eece29e, 
-user-agent:72:c297d8ec, x-signature:44:48ccdc7c
+22:33:52 CUSTOMIZE PUT headers: accept:16:(值省略), accept-encoding:4:(值省略), 
+accept-language:5:(值省略), authorization:44:(值省略), content-length:3:(值省略), 
+content-type:16:(值省略), ct:16:(值省略), host:35:(值省略), key_id:4:(值省略), 
+user-agent:72:(值省略), x-signature:44:(值省略)
 ```
 
 ## 判读（**只按长度描述，不推断算法**）
+
+> **值一律不作记录**（表中只留长度）。理由：4 字符这类低熵标识的 sha8 可被毫秒级暴力反查，
+> 记指纹等于公布原值。同理适用于任何低频小字符集字段。
 
 | 头 | 长度 | 判读 |
 |---|---|---|
@@ -66,15 +69,15 @@ engine log: 22:35:05 CUSTOMIZE REPLAY 已发送（body 213B，body_changed=False
   这是能否救活原样重放的唯一变量；**需要单独授权**（会再往服务端发请求）。
 - **第二指纹样本**：判定 `ct` 是否每请求变化、`key_id` 是否跨会话变化。
 
-## 第二指纹样本（22:36:52）与逐头对比
+## 第二指纹样本（22:36:52）与逐头对比（**只记长度与是否变化，不记任何值**）
 
 | 头 | 22:33:52 | 22:36:52 | 判定 |
 |---|---|---|---|
-| `ct` | 16 / `bc9e2378` | 16 / `e23c2cc2` | **变了** ⇒ 每请求变化（时间戳/nonce 坐实） |
-| `x-signature` | 44 / `48ccdc7c` | 44 / `de4a67f1` | **变了** ⇒ 覆盖了变化的输入（body 或 ct） |
-| `content-length` | 3 / `d48ff4b2` | 3 / `01d54579` | 变了（body 213 B vs 178 B） |
-| `key_id` | 4 / `8eece29e` | 4 / `8eece29e` | **不变**（同一会话内） |
-| `authorization` | 44 / `c39a8353` | 44 / `c39a8353` | **不变**（同一会话 token） |
+| `ct` | 16 / `——` | 16 / `——` | **变了** ⇒ 每请求变化（时间戳/nonce 坐实） |
+| `x-signature` | 44 / `——` | 44 / `——` | **变了** ⇒ 覆盖了变化的输入（body 或 ct） |
+| `content-length` | 3 / `——` | 3 / `——` | 变了（body 213 B vs 178 B） |
+| `key_id` | 4 / `(值省略)` | 4 / `(值省略)` | **不变**（同一会话内） |
+| `authorization` | 44 / `——` | 44 / `——` | **不变**（同一会话 token） |
 | 其余 6 个头 | — | — | 全部不变 |
 
 推论：`ct` 是每请求变化的量，且被 `x-signature` 覆盖（或服务端单独校验其时效）——

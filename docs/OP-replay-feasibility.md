@@ -26,17 +26,19 @@
 
 | header | 长度 | 样本1 22:33:52 | 样本2 22:36:52 | 观测 |
 |---|---:|---|---|---|
-| accept | 16 | bacb769b | bacb769b | 不变 |
-| accept-encoding | 4 | c8d77bf4 | c8d77bf4 | 不变 |
-| accept-language | 5 | 5c49f88d | 5c49f88d | 不变 |
-| authorization | 44 | c39a8353 | c39a8353 | **会话内不变** |
-| content-length | 3 | d48ff4b2 | 01d54579 | 变（body 213→178 B） |
-| content-type | 16 | bacb769b | bacb769b | 不变 |
-| **ct** | 16 | bc9e2378 | **e23c2cc2** | **每请求变化** |
-| host | 35 | 81dd3f94 | 81dd3f94 | 不变 |
-| **key_id** | 4 | 8eece29e | **8eece29e** | **会话内不变** |
-| user-agent | 72 | c297d8ec | c297d8ec | 不变 |
-| **x-signature** | 44 | 48ccdc7c | **de4a67f1** | **随请求变化** |
+| accept | 16 | —— | —— | 不变 |
+| accept-encoding | 4 | —— | —— | 不变 |
+| accept-language | 5 | —— | —— | 不变 |
+| authorization | 44 | —— | —— | **会话内不变** |
+| content-length | 3 | —— | —— | 变（body 213→178 B） |
+| content-type | 16 | —— | —— | 不变 |
+| **ct** | 16 | —— | **——** | **每请求变化** |
+| host | 35 | —— | —— | 不变 |
+| **key_id** | 4 | `(值省略)` | `(值省略)` | **会话内不变** |
+
+> 表中 `——`：**任何字段的值与值指纹都不记录**（低熵值的 sha8 可被暴力反查，等于公布原值）。只保留"长度 / 是否变化"这两个观测。
+| user-agent | 72 | —— | —— | 不变 |
+| **x-signature** | 44 | —— | **——** | **随请求变化** |
 
 - 两次 PUT 都**被服务端接受并持久化**（紧随其后的 GET 复核一致；证据见 §4）。
 - 跨会话 `key_id` 是否变化**未测**（低优先，不影响本记录）。
@@ -45,7 +47,7 @@
 
 | 项 | 值 |
 |---|---|
-| 源请求 | 客户端 22:33:52 自发 PUT，body 213 B，`body_sha8 = 61a7bfd9`，12 个头 |
+| 源请求 | 客户端 22:33:52 自发 PUT，body 213 B，`body_sha8 = ——`，12 个头 |
 | 重发时刻 | 22:35:03（间隔 **71 秒**），body 与 header **逐字节未改** |
 | 结果 | **HTTP 422**（引擎日志：`CUSTOMIZE REPLAY 已发送（body 213B，body_changed=False，status=422）`） |
 
