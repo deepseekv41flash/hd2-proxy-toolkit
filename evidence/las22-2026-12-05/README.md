@@ -37,3 +37,10 @@ accept:16  accept-encoding:4  accept-language:5  content-type:16  content-length
 
 > 说明：这些 PUT 都是**客户端自己签名**发出的，故"被接受"不能证明"我们能自己发"。
 > 自造/重放的结论见 `docs/OP-replay-feasibility.md`（L1 重放 71s 后被 422 拒）。
+
+## 事件三（22:36）：第二个指纹样本（判定 ct 是否每请求变化）
+
+- `customize_put_request_2236_178B.json`：`mixId=3428996225`，slots `[2689711979,1485903299,2489864848,4116140902,0,0,0,0]`；
+- `customize_get_response_after_put_2236_770B.json`：紧随其后的 GET（改写前），该武器返回相同 slots ⇒ 同样被接受并持久化；
+- 与 22:33 那次逐头对比：**`ct` 变化、`x-signature` 变化、`content-length` 变化**；
+  **`key_id` / `authorization` / 其余头全部不变** ⇒ `ct` 是每请求变化的量（时间戳/nonce 坐实）。
