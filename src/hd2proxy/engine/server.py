@@ -144,6 +144,22 @@ def _log_unlock_all(spec):
             audit=True)
 
 
+def _header_fingerprint(hdrs):
+    """请求头**指纹**：只出「名字:值长度:值sha8」，**绝不出原值**。
+
+    用途：判定签名/时间戳/nonce 藏在哪个头里 —— 但不让会话 token 落进日志。
+    """
+    parts = []
+    for name in sorted(hdrs or {}):
+        val = str(hdrs.get(name) or "")
+        try:
+            digest = hashlib.sha256(val.encode("utf-8", "replace")).hexdigest()[:8]
+        except Exception:                 # noqa: BLE001
+            digest = "????????"
+        parts.append("%s:%d:%s" % (name, len(val), digest))
+    return ", ".join(parts)
+
+
 def stamp_identity_header(lines, ident, has_account=False):
     """v0.7.0：给上游请求补身份头（自建服按玩家分档用）。
 
@@ -185,6 +201,9 @@ class Proxy:
         self._items_catalog_sha = ""
         # DSH-WRITE-CUSTOMIZE-V1：GET 里看到的每把武器的完整改装记录（写回时补全用）
         self.customize_cache = {}
+        # DSH-REPLAY-CUSTOMIZE-V1：最近一次客户端 Customize PUT 的**完整请求**（仅内存）。
+        # 里面含会话 token 的 header 字节：**绝不落盘、绝不进日志**，只在显式 replay 时使用。
+        self.last_customize_put = None
         # 只放行本机来源（回环 + 本机各网卡 IP）。算一次就够，别每条连接都解析一遍。
         self.local_ips = {"127.0.0.1", self.mod.listen_ip}
         try:
@@ -229,6 +248,98 @@ class Proxy:
             log("CUSTOMIZE 已发出响应体落盘 → %s（%d B）" % (fp, len(raw)), audit=True)
         except Exception as e:                    # noqa: BLE001 - 落盘失败不该断请求
             log("⚠ CUSTOMIZE 响应体落盘失败（继续发送）：%r" % e)
+
+    REPLAY_MAX_BODY = 256 * 1024
+
+    def _remember_customize_put(self, method, path, head, body):
+        """记住最近一次 Customize PUT 的完整请求 —— **只放内存，绝不写盘**。
+
+        存的是客户端**原始** head（含签名头）与 body；重放时整段 head 重发。
+        token 只存在于这里的 bytes 里，不进日志、不进文件、控制面响应也不回显。
+        """
+        try:
+            raw_head = head if isinstance(head, (bytes, bytearray)) else bytes(head)
+            raw_body = body if isinstance(body, (bytes, bytearray)) else bytes(body)
+            if len(raw_body) > self.REPLAY_MAX_BODY:
+                return
+            self.last_customize_put = {
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "method": method, "path": path,
+                "head_lines": raw_head.split(b"\r\n"),
+                "body": raw_body,
+                "body_sha8": hashlib.sha256(raw_body).hexdigest()[:8],
+            }
+        except Exception as e:            # noqa: BLE001 - 记录失败不影响转发
+            log("REPLAY 记录失败（忽略）：%r" % e)
+
+    def _replay_summary(self):
+        """只给"有没有、多大、多少个头"——**不回显任何 header 值**。"""
+        rec = self.last_customize_put
+        if not rec:
+            return {"available": False}
+        names = []
+        for line in rec["head_lines"][1:]:
+            if b":" in line:
+                names.append(line.split(b":", 1)[0].decode("latin-1", "replace"))
+        return {"available": True, "ts": rec["ts"], "method": rec["method"],
+                "path": rec["path"], "body_bytes": len(rec["body"]),
+                "body_sha8": rec["body_sha8"], "header_names": names}
+
+    def replay_customize_put(self, body_override=None, dry_run=True):
+        """原样重放最近一次 Customize PUT（**只由显式调用触发，永不自动发**）。
+
+        参数：body_override=None → 完全原样（L1/L2）；给定 bytes → 只换 body、沿用原 header（L3）。
+        返回：只含 大小/哈希/状态码/响应前 200 B，**不含任何 header 值**。
+        """
+        rec = self.last_customize_put
+        if not rec:
+            return {"ok": False, "error": "内存里还没有可重放的 Customize PUT（本进程内客户端没发过）"}
+        body = rec["body"] if body_override is None else bytes(body_override)
+        out = [rec["head_lines"][0]]
+        for line in rec["head_lines"][1:]:
+            if not line:
+                continue
+            low = line.lower()
+            if low.startswith(b"content-length:") or low.startswith(b"connection:"):
+                continue
+            out.append(line)
+        out.append(b"Content-Length: %d" % len(body))
+        out.append(b"Connection: close")
+        info = {"ok": True, "dry_run": bool(dry_run), "path": rec["path"],
+                "body_bytes": len(body),
+                "body_sha8": hashlib.sha256(body).hexdigest()[:8],
+                "body_changed": body != rec["body"],
+                "header_count": len(out) - 1, "source_ts": rec["ts"]}
+        if dry_run:
+            info["note"] = "dry-run：未发送（加 --send / confirm=true 才真的发）"
+            return info
+        try:
+            ip, port = upstream.upstream_addr(self.mod, self.mod.host)
+            raw = socket.create_connection((ip, port), timeout=20)
+            if self.mod.upstream_test:
+                up = raw
+            else:
+                up = ssl.create_default_context().wrap_socket(
+                    raw, server_hostname=self.mod.host)
+            up.sendall(b"\r\n".join(out) + b"\r\n\r\n" + body)
+            resp = b""
+            while True:
+                chunk = up.recv(65536)
+                if not chunk:
+                    break
+                resp += chunk
+            up.close()
+            rhead, _, rbody = resp.partition(b"\r\n\r\n")
+            rfirst = rhead.split(b"\r\n")[0].decode("latin-1", "replace")
+            info["status"] = rfirst.split(" ")[1] if " " in rfirst else "?"
+            info["resp_bytes"] = len(rbody)
+            info["resp_head"] = rbody[:200].decode("utf-8", "replace")
+            log("CUSTOMIZE REPLAY 已发送（body %dB，body_changed=%s，status=%s）"
+                % (len(body), info["body_changed"], info["status"]), audit=True)
+        except Exception as e:            # noqa: BLE001
+            info.update({"ok": False, "error": repr(e)})
+            log("CUSTOMIZE REPLAY 失败：%r" % e)
+        return info
 
     def _dump_items_catalog(self, raw, plain):
         """把运行时 /api/Progression/items 目录落盘：原始字节 + 解析后的 JSON 各一份。
@@ -419,6 +530,12 @@ class Proxy:
                     path, body, hdrs,
                     method=first.split(" ")[0] if " " in first else "",
                     spec=self._capture_spec())
+                # DSH-REPLAY-CUSTOMIZE-V1：Customize PUT 的①头指纹（只进日志、不含原值）
+                # ②完整请求（含签名头的 head + body）只进内存，供显式重放。
+                _rq_method = first.split(" ")[0] if " " in first else ""
+                if _rq_method == "PUT" and customize_put_hook.is_path(path):
+                    log("CUSTOMIZE PUT headers: %s" % _header_fingerprint(hdrs))
+                    self._remember_customize_put(_rq_method, path, head, body)
                 # G2：登录**请求体**里的 clientVersion（catalog_build 的第三段，不是必需字段）
                 if self.save is not None and body and paths.LOGIN_PATH in path:
                     try:

@@ -71,6 +71,8 @@ slot 值解码：`3207983096 = 0xBF35EFF8`、`3885038159 = 0xE790FA4F`（这两�
 
 ⇒ 三条硬结论：
 1. **服务端不校验附件是否"真拥有"** —— 它接受并保存了 `0xBF35EFF8` / `0xE790FA4F`；
+   > 已归档到仓库（防 `%LOCALAPPDATA%` 被清）：`evidence/las22-2026-12-05/customize_put_request_187B.json` 与
+   > `evidence/las22-2026-12-05/customize_get_response_after_put_435B.json`（含 sha256 与采集索引）。
 2. **持久化生效** —— 紧接的 GET 就能读到新预设（不是只在本地显示）；
 3. 这条 PUT 是**客户端自己发的**（签名天然有效）⇒ 它**不能**证明"我们能自己发"（那是 L1/L3 的事）。
 
@@ -148,3 +150,26 @@ slot 值解码：`3207983096 = 0xBF35EFF8`、`3885038159 = 0xE790FA4F`（这两�
 
 > E 是最便宜且现在就能做的一条：22:19 的那份预设已经在服务端了，重启后如果面板读数变化，
 > 说明"持久化 ⇒ 生效"成立；如果不变，说明客户端对未拥有附件的预设仍走默认值 —— 那我们这条路的价值也要重估。
+
+## 8. 落地情况（A 已实现，随本次提交进 `0.12.1-alpha.1`）
+
+- **头指纹**：`server.py::_header_fingerprint()`，Customize PUT 每个请求一行 `名字:长度:sha8`；
+  格式样例：`content-type:16:ab12cd34, x-...-signature:64:deadbeef`（**值不外泄**）。
+- **内存重放**：`Proxy._remember_customize_put()` / `replay_customize_put()`；
+  保存 `(method, path, head 字节, body)` 于 `self.last_customize_put`，**无任何写盘路径**；
+  `REPLAY_MAX_BODY = 256 KB` 上限，防异常请求把内存撑大。
+- **控制面**：`GET /replay-customize` 只回 `{available, ts, method, path, body_bytes, body_sha8, header_names}`；
+  `POST /replay-customize` 必须 `confirm: true` 才真发，否则 dry-run。
+- **CLI**：`hd2proxy replay-customize`（默认 dry-run；`--send` 才发；`--body-file` = L3）。
+- **token 不落地的保证**：①不写任何文件 ②日志只打长度/哈希 ③控制面响应只回头**名字**列表
+  ④异常只打 `repr(e)` 不带 payload ⑤`capture` 策略未变（仍只写 body）。
+
+## 9. E 结果的决策规则（已定，不等结果）
+
+| E 结果 | 含义 | 后续 |
+|---|---|---|
+| `FIRE LIMIT` 002 / `MAGAZINES` 009 | **持久化生效** | 投 B/C/D：换包 → L1 原样重放 → L2 隔 5 分钟 → L3 改 slots（生死判据） |
+| `FIRE LIMIT` 004 / `MAGAZINES` 006 | 对**内存临时注册的附件**，服务端预设不生效 | **不再投 B/C/D**；本线收在「机制已查清、但服务端预设对临时附件无效」 |
+
+> 口径统一（避免误读）：**原样重放可行（若 L1/L2 通过）、任意构造大概率不可行（L3 预判不过）**。
+> 不要把这条路理解成"能随便改配装"——12-02 只改 body 被拒 4/4 已是"签名覆盖 body"的强证据。

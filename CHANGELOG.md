@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.12.1-alpha.1（2026-12-05）— 新：Customize PUT 头指纹 + 原样重放能力（默认 dry-run）
+
+- **头指纹**：`_header_fingerprint()` —— Customize PUT 每个请求打一行`名字:值长度:值sha8`，**绝不打原值**（会话 token 不进日志、不进文件）。
+  目的：判定签名/时间戳/nonce 藏在哪个头里，为「能不能自己发」提供判据。
+- **原样重放（仅内存）**：`Proxy._remember_customize_put()` 保存最近一次 PUT 的完整 `(method, path, head 字节, body)`，**只在进程内存里、不落盘**；
+  `Proxy.replay_customize_put(body_override=None, dry_run=True)` 整段 head 原样重发。
+- **控制面**：`GET /replay-customize`（只回大小/哈希/头名字列表，不回显值）、`POST /replay-customize`（**没有 `confirm: true` 一律 dry-run**）。
+- **CLI**：`hd2proxy replay-customize`（默认 dry-run；`--send` 才真的发；`--body-file` 供 L3 改 body 沿用原 header）。
+- 安全边界：重放**只由显式调用触发、永不自动发**；token 只在内存；日志只有长度/哈希。
+- 测试 +6（头指纹不泄值 / 摘要不泄值 / 无记录报错 / dry-run 不建连接 / body 覆盖标记 / CLI 默认 dry-run）；全量 **838 passed**。
+- 归档实证 `evidence/las22-2026-12-05/`：22:19 客户端 PUT 被服务端接受并持久化（含内存侧临时注册的 `0xBF35EFF8` / `0xE790FA4F`）⇒ 服务端不校验附件真拥有。
+- 规则：新增能力 → `feature --patch`：`0.12.0-alpha.3` → **`0.12.1-alpha.1`**（未打 tag）。
+
 ## v0.12.0-alpha.3（2026-12-05）— 修：customizePut 多槽；新：运行时 items 目录落盘 + 三件只读取证
 
 
