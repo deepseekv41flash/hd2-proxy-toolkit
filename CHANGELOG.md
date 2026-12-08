@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.13.0-alpha.1（2026-12-08）— 新：新 build 内容侦察（新增物品 / 星球效果 / 服务端配置，免游戏）
+
+- **新增能力 `content-watch`**（只读，默认不影响转发）：四路内容监控 + 变更 diff
+  - `items`：`/api/Progression/items` 目录行集。**按 `mixId` 建键** —— `itemId` 是附件共享的 optionId，
+    **不唯一**（实测同一 itemId 最多 39 行），按它会折叠掉整行（正控当场抓到 3109 行被算成 1863 行）
+  - `status`：`Status.planetActiveEffects` 星球生效效果集合（此前只用于改写、**从不落盘**）
+  - `gwe`：`GalacticWarEffects` 效果定义表（比离线 `effects.json` 更权威：实测 317 vs 312）
+  - `config`：`Configuration/GameClient` 服务端特性开关（feature / onlineOverride 等，按 `id32` 比对）
+- **`--live` 免游戏轮询**：四个端点都是**免登录公共只读**接口；实测直拉 items 与游戏内抓到的响应
+  规范化后**完全相同** ⇒ 不开游戏、不等客户端 build 也能发现服务端上新。
+- **CLI / 控制面**：`hd2proxy content-watch [--live] [--scan] [--items OLD NEW] [--json]`；
+  控制面新增只读 `GET /content-watch`（基线与最近 diff，不含账号/库存）。
+- **首次抓取只建基线**，不把全部行报成「新增」；名字查不到就留空（离线目录冻结在 2026-11-18），**不猜**。
+- **实测（2026-12-08，新 build 26926980）**：服务端物品/效果目录与更新前**一个字节没变**；
+  唯一变化是 GameClient 配置（feature 22→23、onlineOverride 94→97，新增 `id32=3476400524` 及两条子项）。
+- 规则：新能力动 `X.Y.Z`：`0.12.1-alpha.2` → **`0.13.0-alpha.1`**（未打 tag，等协调线签字后再发）。
+- 文档：`docs/OP-new-build-recon.md`（用法 / 判读口径 / 两个已知坑）。
+
 ## v0.12.1-alpha.2（2026-12-06）— 移除「重放」入口 / 更正一条已不成立的结论 / 去本机绝对路径
 
 - **移除发送能力**：`replay-customize` 只剩"查看内存里最近一次 PUT 的摘要"（**无发送、无 `--send`、无 `--body-file`**）；`tools/replay_l1.py` 删除。本仓边界回到「抓得到、看得清、不改坏」。

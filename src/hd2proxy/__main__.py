@@ -540,6 +540,42 @@ def cmd_hosts(a):
     return FAIL
 
 
+def cmd_content_watch(a):
+    """新 build 内容侦察：新增物品 / 新增星球效果 / 新增服务端配置（只读）。
+
+    `--live` 免登录直拉四个公共端点（不需要开游戏、也不依赖客户端 build）；
+    默认只读运行期已落盘的基线与最近一次 diff。
+    """
+    from .engine import content_watch as cw
+
+    pulled = None
+    if a.items:
+        rep = cw.diff_item_files(a.items[0], a.items[1])
+    elif a.scan:
+        rep = cw.scan_catalog_dumps()
+    else:
+        if a.live:
+            pulled = cw.watch_live(timeout=a.timeout)
+        rep = cw.report()
+        if pulled is not None:
+            rep["live"] = pulled
+    if a.json:
+        print(json.dumps(rep, ensure_ascii=False, indent=1))
+        return OK
+    print(cw.format_report(rep, limit=a.limit))
+    if pulled is not None:
+        if pulled.get("errors"):
+            print()
+            print("拉取失败：")
+            for k, v in pulled["errors"].items():
+                print("  %-8s %s" % (k, v))
+        else:
+            print()
+            print("拉取成功：items / status / gwe / config 四路均已比对"
+                  "（无变化的路不产生 diff）")
+    return OK
+
+
 def cmd_status(a):
     try:
         _out(_api("/status", url=a.url, token=a.token))
@@ -848,6 +884,18 @@ def build_parser():
     p.add_argument("--url", default="")
     p.add_argument("--token", default="")
 
+    p = sub.add_parser("content-watch",
+                       help="新 build 内容侦察：新增物品 / 星球效果 / 服务端配置（只读）")
+    p.add_argument("--live", action="store_true",
+                   help="免登录直拉四个公共端点，先更新基线再报告（不需要开游戏）")
+    p.add_argument("--scan", action="store_true",
+                   help="不用引擎：直接比盘上最近两代 items 目录快照")
+    p.add_argument("--items", nargs=2, default=None, metavar=("OLD", "NEW"),
+                   help="指定两份已解析 items 目录 JSON（旧 → 新）")
+    p.add_argument("--limit", type=int, default=40, help="每类最多列多少条（默认 40）")
+    p.add_argument("--timeout", type=float, default=20.0, help="单请求超时秒数")
+    p.add_argument("--json", action="store_true", help="输出结构化 JSON")
+
     for name, helptext in (("status", "读运行中引擎的状态"),
                            ("verify", "三连验收（TLS/CRL/Status）"),
                            ("shutdown", "让引擎优雅退出")):
@@ -893,6 +941,7 @@ def main(argv=None):
         "hosts": cmd_hosts, "customize-put": cmd_customize_put,
         "status": cmd_status, "verify": cmd_verify, "shutdown": cmd_shutdown,
         "replay-customize": cmd_replay_customize,
+        "content-watch": cmd_content_watch,
         "gui": cmd_gui, "preview": cmd_preview, "save-preview": cmd_save_preview,
         "save-export": cmd_save_export, "live": cmd_live,
     }[a.cmd]

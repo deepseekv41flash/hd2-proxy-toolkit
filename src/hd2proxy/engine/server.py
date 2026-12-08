@@ -25,8 +25,8 @@ import threading
 import time
 from pathlib import Path
 
-from . import (certs, diagnostics, hosts as hosts_mod, httpio, logutil, model, paths,
-                 unlock_all, upstream)
+from . import (certs, content_watch, diagnostics, hosts as hosts_mod, httpio, logutil,
+                 model, paths, unlock_all, upstream)
 from .active_save import ActiveSave
 from .hooks import achievements as achievements_hook
 from .hooks import capture, inventory, items, progression, stats as stats_hook, warinfo
@@ -613,6 +613,9 @@ class Proxy:
                     rbody = httpio.dechunk(rbody)
                     dechunked = True
                 capture.capture_response(path, rbody, rhdrs, spec=self._capture_spec())
+                # 新 build 内容侦察（只读旁路，拿的是改写前的原始响应）：
+                # 物品目录变化 / 星球效果(planetActiveEffects) 变化都从这里落基线。
+                content_watch.observe_response(path, rbody, rhdrs)
                 if logutil.VERBOSE:
                     log("RESP %s %dB"
                         % (rfirst.split(" ")[1] if " " in rfirst else rfirst, len(rbody)))

@@ -8,7 +8,7 @@
 - 开发计划：[PLAN.md](PLAN.md) ｜ 代码来源与哈希：[docs/PROVENANCE.md](docs/PROVENANCE.md)
 - GUI 选型实测（稳定性/资源占用）：[research/TECH-STACK-DECISION.md](research/TECH-STACK-DECISION.md)
 
-> **当前状态：v0.12.1-alpha.2（2026-12-06，HTTP 侧取证能力：运行时 items 目录落盘 / 改装响应体落盘 / PUT 头指纹）** —— 引擎模块化 + 配置面/控制面/安装还原/证书自动续期/三连验收
+> **当前状态：v0.13.0-alpha.1（2026-12-08，新 build 内容侦察：新增物品 / 星球效果 / 服务端配置，`content-watch` 可免游戏轮询）** —— 引擎模块化 + 配置面/控制面/安装还原/证书自动续期/三连验收
 > + **Tk GUI 六页** + **6 项能力模板 + 离线预演** + **6 项能力实机逐项验收通过**
 > （安装→游戏内验证→还原全链路，见 [docs/ACCEPTANCE-M4.md](docs/ACCEPTANCE-M4.md)），
 > **834 个单元测试（+1 skip） + 5 个离线自检全绿**；已打包发布 `v0.7.0-alpha.1`（见下方「下载」）。

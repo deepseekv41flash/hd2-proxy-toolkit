@@ -69,6 +69,12 @@ CERT_DIR = Path(os.environ.get("HD2PROXY_CERTS") or (REPO_ROOT / "certs"))
 # ---- HTTP 端点标记 ----------------------------------------------------------
 STATUS_MARK = "/api/WarSeason/801/Status"
 ALLOWED_PATH = STATUS_MARK
+# 新 build 内容侦察用的另外两个「免登录」端点（2026-12-08 实测：直拉与游戏内抓包
+# 规范化后完全相同，不需要登录态）：
+#   GWE_PATH     = 银河战效果定义表（`id` + nameHash/values），比离线 effects.json 更权威
+#   GAMECLIENT_PATH = 服务端下发的客户端配置（feature / onlineOverride 等特性开关）
+GWE_PATH = "/api/WarSeason/GalacticWarEffects"
+GAMECLIENT_PATH = "/api/Configuration/GameClient"
 # DSH-WARINFO-SETTINGS-V1
 # 行星的关卡生成"设置"由服务器 warinfo 的 planetInfos[].settingsHash 指定（不是本地 planet_data 的
 # setup 串）。本地 planet_data 尾部 438×8 B 的每项高 4 字节就是该行的 settingsHash，与 warinfo 的
@@ -124,6 +130,10 @@ CUSTOMIZE_DUMP_DIR = RUNTIME / "customize_dump"
 # 离线 data/sources/progression_item_catalog.json 是旧 build 快照（3020 行、不含 LAS-22），
 # 判定"可改装开关"/做逐字段 diff 只能用这份运行时目录。
 ITEMS_CATALOG_DIR = RUNTIME / "items_catalog"
+# 「新 build 内容侦察」基线 + 最近一次变更扩散（只存判据，不存账号/库存）：
+#   items_baseline.json / status_baseline.json / last_items_diff.json / last_status_diff.json
+#   diffs.jsonl（每次内容变的追加流水）
+CONTENT_WATCH_DIR = RUNTIME / "content_watch"
 # DSH-WRITE-CUSTOMIZE-V1：**请求侧**改写 PUT /api/Progression/Items/Customize/v2
 #   （响应侧那个只影响一次读取，实测不生效；这里改的是客户端发出去的那条写请求，
 #     服务端会把我们的值存下来 ⇒ 重启后仍在）

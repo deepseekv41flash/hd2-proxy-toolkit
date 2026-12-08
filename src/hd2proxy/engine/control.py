@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import config as cfgmod
-from . import paths
+from . import content_watch, paths
 from . import verify as verify_mod
 from .logutil import log
 
@@ -218,6 +218,9 @@ def _make_handler(srv: ControlServer):
                 # 只回"有没有 / 多大 / 头名字列表"，**不回显任何 header 值**
                 return self._send(200, getattr(ctx.proxy, "last_customize_put", None) and
                                  ctx.proxy._replay_summary() or {"available": False})
+            if path == "/content-watch":
+                # 只读：新 build 内容侦察的基线与最近一次 diff（不含账号/库存）
+                return self._send(200, content_watch.report())
             if path == "/state":
                 return self._send(200, srv.state())
             return self._send(404, {"error": "not found", "path": path})
