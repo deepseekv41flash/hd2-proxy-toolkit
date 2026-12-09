@@ -250,6 +250,31 @@ def _item_key(row):
     return None
 
 
+def _normalize_emap(m):
+    """把落盘再读回的 `{星球: [effectId]}` 规整回 int 键 / int 值。
+
+    为什么必须做：JSON 对象的键只能是字符串 ⇒ 基线落盘后 `88` 变成 `"88"`；
+    直接和本次的 int 键比，会把**每一颗星都判成"新出现的星球"**
+    （2026-12-09 实测：重启后 status 基线误报"新星 88 颗"，就是这个原因）。
+    """
+    out = {}
+    for k, v in (m or {}).items():
+        try:
+            pi = int(k)
+        except (TypeError, ValueError):
+            continue
+        ids = []
+        for x in v or []:
+            try:
+                xi = int(x)
+            except (TypeError, ValueError):
+                continue
+            if xi not in ids:
+                ids.append(xi)
+        out[pi] = sorted(ids)
+    return out
+
+
 def diff_items(prev_rows, cur_rows):
     """目录行集 diff（按 mixId 建键、退 itemId）。"""
     def _idx(rows):
@@ -443,7 +468,8 @@ def record_status(status_doc):
         if base and base.get("sha16") == sha16:
             return None
         first = base is None
-        diff = diff_effects((base or {}).get("effects") or {}, emap)
+        # 基线从盘读回时键是字符串（JSON 限制），必须先规整，否则全星误报为"新星"
+        diff = diff_effects(_normalize_emap((base or {}).get("effects")), emap)
         cur_ids = sorted({i for v in emap.values() for i in v})
         if first:
             rep = _first_rep("status", sha16,
@@ -786,7 +812,7 @@ def format_report(rep, limit=40):
                       sb.get("planets"), sb.get("effect_ids")))
     sd = st.get("last_diff")
     if not sd:
-        out.append("  还没有基线")
+        out.append("  基线已建，暂无变化记录" if sb else "  还没有基线")
     elif sd.get("first_capture"):
         out.append("  首次抓取：已建基线（%s 颗星 / %s 个 effect id）"
                    % ((sd.get("counts") or {}).get("planets"),
@@ -815,7 +841,7 @@ def format_report(rep, limit=40):
                    % (gb.get("at"), gb.get("count"), len(gb.get("unknown_offline") or [])))
     gd = gw.get("last_diff")
     if not gd:
-        out.append("  还没有基线")
+        out.append("  基线已建，暂无变化记录" if gb else "  还没有基线")
     elif gd.get("first_capture"):
         out.append("  首次抓取：已建基线（%s 条）"
                    % ((gd.get("counts") or {}).get("rows")))
@@ -845,7 +871,7 @@ def format_report(rep, limit=40):
         out.append("  基线：%s  %s" % (cb.get("at"), cb.get("sections")))
     cd = cf.get("last_diff")
     if not cd:
-        out.append("  还没有基线")
+        out.append("  基线已建，暂无变化记录" if cb else "  还没有基线")
     elif cd.get("first_capture"):
         out.append("  首次抓取：已建基线")
     elif cd.get("sections"):

@@ -150,16 +150,49 @@ def check_sums(zip_path: Path, sums_path: Path):
 
 
 def extract(area, zip_path):
+    """解包到 `current/`（**事务式**：先解到临时目录，再换位）。
+
+    为什么改成事务式（2026-12-09 事故）：旧实现先 `rmtree(current)` 再解包，
+    而 GUI/引擎正在运行时 `_internal/bcrypt/_bcrypt.pyd` 被占用 ⇒ rmtree 删到一半抛错，
+    `current/` 被删掉一半（`data/` 全没了、exe 因被锁反而留下），现场变成"能启动但功能残缺"。
+    新做法：临时目录**完整**解包并校验通过 → 把旧 `current` 改名留档 → 临时目录改名成 `current`
+    → 最后才删旧档。任何一步失败都不会破坏可用的 `current`。
+    """
+    import os
+    import time
+
     cur = area / "current"
-    if cur.exists():
-        shutil.rmtree(cur)
-    cur.mkdir(parents=True, exist_ok=True)
+    tmp = area / (".current.tmp-%d" % os.getpid())
+    if tmp.exists():
+        shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(zip_path) as zf:
-        zf.extractall(cur)
-    exes = list(cur.rglob("*.exe"))
+        zf.extractall(tmp)
+    exes = list(tmp.rglob("*.exe"))
     if not exes:
-        raise SystemExit("解压后没找到 exe：%s" % cur)
-    return cur, exes
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise SystemExit("解压后没找到 exe：%s" % tmp)
+
+    old = None
+    if cur.exists():
+        old = area / (".current.old-%s" % time.strftime("%Y%m%d-%H%M%S"))
+        try:
+            os.replace(cur, old)          # 目录改名：有文件被占用时会失败（这正是我们要的信号）
+        except OSError as e:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise SystemExit(
+                "无法替换 current/（可能有 GUI/引擎正在运行占用文件）：%r\n"
+                "已中止，current/ 未改动。请先关闭 GUI 与引擎再同步。" % (e,))
+    try:
+        os.replace(tmp, cur)
+    except OSError:
+        if old is not None:
+            os.replace(old, cur)          # 回滚
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    if old is not None:
+        shutil.rmtree(old, ignore_errors=True)
+    return cur, list(cur.rglob("*.exe"))
 
 
 def sync(area_dir, zip_arg="", keep=DEFAULT_KEEP, source="auto", quiet=False):

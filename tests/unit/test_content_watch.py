@@ -140,6 +140,24 @@ def test_record_status_diff():
     assert rep["new_planets"] == [2]
 
 
+def test_record_status_survives_json_roundtrip():
+    """基线落盘后键会变字符串：重启后同内容不能再报「新星」（2026-12-09 实测 bug）。"""
+    doc = {"warId": 801, "time": 1,
+           "planetActiveEffects": [{"index": 1, "galacticEffectId": 10},
+                                   {"index": 2, "galacticEffectId": 11}]}
+    assert cw.record_status(doc)["first_capture"] is True
+    cw.reset_cache()                       # 模拟引擎重启：内存缓存清空，只能从盘读
+    assert cw.record_status(doc) is None   # 同内容必须无 diff
+
+    doc2 = {"warId": 801, "time": 2,
+            "planetActiveEffects": [{"index": 1, "galacticEffectId": 10},
+                                    {"index": 2, "galacticEffectId": 11},
+                                    {"index": 3, "galacticEffectId": 12}]}
+    rep = cw.record_status(doc2)
+    assert rep["new_planets"] == [3]       # 真的新增才报，且只报这一颗
+    assert rep["counts"]["added"] == 1
+
+
 def test_record_gwe_and_config():
     assert cw.record_gwe([{"id": 1, "effectType": 1}])["first_capture"] is True
     rep = cw.record_gwe([{"id": 1, "effectType": 1}, {"id": 2, "effectType": 2}])
