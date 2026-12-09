@@ -271,7 +271,9 @@ def inventory_rewrite(plain, spec=None):
         _ua = cfg.get("unlockAll")
         _scope = _ua.get("scope") if isinstance(_ua, dict) else None
         _disc = bool(_ua.get("discovered")) if isinstance(_ua, dict) else False
-        ua_added, ua_skipped = unlock_all.inject_inventory(items, _scope, discovered=_disc)
+        _extra = _ua.get("extraMixIds") if isinstance(_ua, dict) else None
+        ua_added, ua_skipped = unlock_all.inject_inventory(items, _scope, discovered=_disc,
+                                                           extra=_extra)
         if ua_added:
             doc["items"] = items
             added += ua_added

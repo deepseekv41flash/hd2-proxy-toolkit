@@ -52,6 +52,8 @@ DEFAULT_PROFILE = {
         "remove": [], "customization": [],
         # 一键解锁全部物品（仅本机视图）：按目录展开成库存行；scope 空=全部可拥有类别
         "unlock_all": False, "unlock_scope": [], "unlock_discovered": False,
+        # 连未上架内容一起补录（目录追加 + 库存行，表在 data/catalogs/unreleased_stratagems.json）
+        "unlock_unreleased": True,
         # 账号等级门槛：**武器改装按账号等级解锁（10 级 = 7,100 经验）**，默认把等级补到 10；
         # 0 = 不补。`unlock_xp` 为显式经验覆盖（>0 时优先，调试/特殊账号用）。
         "unlock_level": 10, "unlock_xp": 0,
@@ -383,6 +385,12 @@ def validate(raw) -> tuple[dict, list[str], list[str]]:
                           % (bad, ", ".join(valid)))
         else:
             inv["unlock_scope"] = clean_scope
+    # 未上架内容补录（v0.14）：unlock_all 的子开关，默认开
+    ur = inv.get("unlock_unreleased", True)
+    if not isinstance(ur, bool):
+        errors.append("inventory.unlock_unreleased 必须是 true/false")
+    else:
+        inv["unlock_unreleased"] = ur
     ud = inv.get("unlock_discovered", False)
     if not isinstance(ud, bool):
         errors.append("inventory.unlock_discovered 必须是 true/false")
@@ -740,6 +748,20 @@ def to_engine_spec(profile: dict, catalog_doc=None) -> EngineSpec:
         warnings.append("一键解锁全部物品：运行时按客户端目录展开（含舰船模块 6 条包等级置满；"
                         "账号等级补到 %d 级 —— 武器改装在 %d 级解锁）"
                         % (_level, _ua.DEFAULT_UNLOCK_LEVEL))
+        # 未上架内容补录：客户端有战备行、服务端目录没有 ⇒ 目录追加 + 库存行一起给。
+        # 显式 `items.add` 优先（用户自己点了名就照他的来，不叠加）。
+        if bool(inv.get("unlock_unreleased", True)) and not items.get("add"):
+            from . import unreleased as _rel
+            _adds = _rel.catalog_adds()
+            if _adds:
+                unlock_cfg["extraMixIds"] = _rel.inventory_mixids()
+                spec.items = {"enabled": True, "template": _adds["template"],
+                              "add": list(_adds["add"])}
+                _sum = _rel.summary()
+                warnings.append("未上架内容补录：目录 +%d 条、库存 +%d 行（表内另有 %d 条"
+                                "因本 build 无文案/不单独出卡而未启用）"
+                                % (len(_adds["add"]), len(unlock_cfg["extraMixIds"]),
+                                   _sum["hidden"]))
     inv_cfg = {"enabled": bool(inv_items or inv.get("remove") or inv.get("customization")
                               or unlock_cfg),
                "items": inv_items,

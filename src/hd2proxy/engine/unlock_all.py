@@ -147,11 +147,15 @@ def _have_mix_ids(items) -> set:
     return have
 
 
-def inject_inventory(items, scope=None, discovered=False):
+def inject_inventory(items, scope=None, discovered=False, extra=None):
     """把可拥有物品补进 inventory.items[]（原地修改），返回 ``(added, skipped)``。
 
     ``discovered``：授予行 `isDiscovered`（默认 false —— 真实数据里所有库存行都是 false；
     2026-11-25 发现改成 true 会导致"所有武器缺改装按钮"，见模块注释）。
+
+    ``extra``：额外要补的 mixId（未上架内容补录，见 :mod:`unreleased`）。这些 id 不在上游目录里，
+    `ownable_ids()` 永远算不到，必须显式传；排在最前面 —— 与用户手写 `inventory.stratagems`
+    的优先级一致，避免被库存上限截掉。
 
     **上限保护**：客户端只认前 4096 条库存（见 INVENTORY_CAP 注释）；这里留 64 条余量，
     超出部分不再追加（skipped 计数进日志）。注入顺序保证武器/附件优先（见 ownable_ids）。
@@ -161,7 +165,7 @@ def inject_inventory(items, scope=None, discovered=False):
     have = _have_mix_ids(items)
     room = INVENTORY_CAP - INVENTORY_SAFE_MARGIN - len(items)
     added = skipped = 0
-    for mid in ownable_ids(scope):
+    for mid in list(extra or []) + ownable_ids(scope):
         if mid in have:
             continue
         if room <= 0:

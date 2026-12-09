@@ -114,6 +114,8 @@ def test_inventory_hook_injects_from_live_catalog():
     unlock_all.set_catalog(LIVE)
     prof = config.default_profile()
     prof["inventory"]["unlock_all"] = True
+    # 本用例只测「按 live 目录展开」，把未上架补录关掉 —— 否则 added 会随补录表变化而漂移
+    prof["inventory"]["unlock_unreleased"] = False
     spec = config.to_engine_spec(prof)
     raw = json.dumps({"items": [{"mixId": 897894480, "amount": 1,
                                  "isDiscovered": False}]}).encode()
@@ -252,6 +254,8 @@ def test_inventory_hook_fills_customization_when_unlock_all_on():
     unlock_all.set_catalog(LIVE)
     prof = config.default_profile()
     prof["inventory"]["unlock_all"] = True
+    # 同上：本用例只关心 live 目录展开 + 改装条目，关掉未上架补录以固定 added
+    prof["inventory"]["unlock_unreleased"] = False
     spec = config.to_engine_spec(prof)
     raw = json.dumps({"items": [], "customization": []}).encode()
     body, added, removed = inv_hook.inventory_rewrite(raw, spec=spec.inventory)

@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "build": "26926980",
+  "note": "服务端目录补录表：只描述「服务端 items 目录里没有、客户端战备行却已存在」的内容。展开方式 = 克隆同族已存在的 cat10 行、把 itemId 与 mixId 都改成新 id（见 hooks/items.py）。inject=false 的条目注入也不会出卡，原因写在 why 里，留作后续 build 的观察点。",
+  "source": "generated_stratagem_settings.dl_bin g1（整组 = BUZZARD）+ locid-strings-us-full.json",
+  "families": [
+    {
+      "key": "buzzard",
+      "name": "BUZZARD",
+      "template": 1238358532,
+      "templateNote": "EAGLE. AIRSTRIKE 的 cat10 行（parentId 2474408748 / tags×4）",
+      "note": "空袭家族。8 条打击 + 1 条补弹行。卡片标题来自客户端战备行的 +0x28 显示名 locid；本 build 只有 5 条有文案。",
+      "members": [
+        {
+          "itemId": 843717858,
+          "gameRow": "BOMBER. CARPET (NAPALM)",
+          "title": "BUZZARD NAPALM BARRAGE",
+          "inject": true
+        },
+        {
+          "itemId": 4092289539,
+          "gameRow": "BOMBER. CARPET (BOMB)",
+          "title": "BUZZARD 200KG BOMBING RUN",
+          "inject": true
+        },
+        {
+          "itemId": 2428534546,
+          "gameRow": "BOMBER. NUKE",
+          "title": "BUZZARD MINI-NUKE STRIKE",
+          "inject": true
+        },
+        {
+          "itemId": 4057060964,
+          "gameRow": "BOMBER. GUNPODS",
+          "title": "BUZZARD HEAVY STRAFING RUN",
+          "inject": true
+        },
+        {
+          "itemId": 1595311067,
+          "gameRow": "BOMBER. CARPET (WASP)",
+          "title": "BUZZARD PURSUIT MISSILE STRIKE",
+          "inject": true
+        },
+        {
+          "itemId": 1790243961,
+          "gameRow": "BOMBER. CARPET (SMOKE)",
+          "title": null,
+          "inject": false,
+          "why": "本 build 的战备行 +0x28/+0x2C/+0x30 三处文本 locid 全为空，客户端无标题可选、不渲染卡片"
+        },
+        {
+          "itemId": 3281702796,
+          "gameRow": "BOMBER. CARPET (GAS)",
+          "title": null,
+          "inject": false,
+          "why": "同上（三处文本字段全空）"
+        },
+        {
+          "itemId": 363224733,
+          "gameRow": "BOMBER. CARPET (500)",
+          "title": null,
+          "inject": false,
+          "why": "同上（三处文本字段全空）"
+        },
+        {
+          "itemId": 2218957487,
+          "gameRow": "BOMBER. REARM",
+          "title": "BUZZARD REARM",
+          "template": 3837064536,
+          "inject": false,
+          "why": "补弹行按设计不单独出卡（有文案也不出）；由打击行的 +0xC8 补弹链带进局内战备栏，不需要目录行"
+        }
+      ]
+    }
+  ]
+}

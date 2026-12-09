@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.14.0-alpha.1（2026-12-09）— 新：未上架战备补录并入「一键解锁」
+
+- **新增能力**：把「服务端目录里没有、客户端战备行却已存在」的内容补进目录 + 库存，
+  并**并入原有的一键解锁** —— 打开 `inventory.unlock_all` 就自动带上，不再需要手写 profile 的 `items.add`。
+  - 展开方式：克隆同族已存在的 cat10 行，`itemId` 与 `mixId` **同时**改成新 id（沿用 `hooks/items.py` 语义）。
+  - 库存侧：这些 id 不在上游目录里，`ownable_ids()` 永远算不到 ⇒ 新增 `extraMixIds` 通道，
+    由 `unlock_all.inject_inventory(..., extra=)` 排在其他新增行之前注入（与手写 `inventory.stratagems` 同优先级，
+    避免接近 4096 上限时被截掉）。
+- **数据表**：`data/catalogs/unreleased_stratagems.json`（本 build = BUZZARD 全族 9 条）。
+  每条带 `inject` 与 `why` —— **不能出卡的也写清原因**，避免后人反复试。
+- **开关**：`inventory.unlock_unreleased`（默认 `true`，仅在 `unlock_all` 打开时生效）。
+  显式给了 `items.add` 时**以显式配置为准**，不叠加。
+- **实机证据（2026-12-09，build 26926980）**：9 条目录行 + 9 行库存全部注入成功
+  （`ITEMS REWRITE +9 entries` / `INV REWRITE +9 -0 行`），军械库 OFFENSIVE **22 → 27**，出 5 张卡。
+  没出的 4 条各有硬原因，已写进数据表：
+  - `SMOKE` / `GAS` / `500`：战备行 `+0x28`/`+0x2C`/`+0x30` 三处文本 locid **全空**，
+    本 build 的 locid 表里也搜不到（全库 64 条含 `Buzzard` 的串里没有它们）⇒ 客户端无标题可选、不渲染卡片。
+  - `REARM`：补弹行按设计不单独出卡（有文案也不出），由打击行的 `+0xC8` 补弹链带进局内战备栏。
+  - 因此表里只有 5 条 `inject: true`；等后续 build 补上文案，把对应行改成 `true` 即可。
+- **新增**：`engine/unreleased.py`（读表 / 展开 / 摘要）、`data/catalogs/unreleased_stratagems.json`、
+  `tests/unit/test_unreleased.py`（19 条）。
+- **改**：`engine/config.py`（`unlock_unreleased` 校验 + unlock_all 分支接线）、
+  `engine/unlock_all.py`（`inject_inventory` 增加 `extra` 参数）、`hooks/inventory.py`（透传）。
+  两个既有单测显式关掉补录，避免 `added` 随数据表漂移。
+- 规则：新能力动 `X.Y.Z`：`0.13.0-alpha.2` → **`0.14.0-alpha.1`**（待签字后再发）。
+
 ## v0.13.0-alpha.2（2026-12-09）— 修：`status` 基线重启后误报「新星」/ 报告措辞
 
 - **修（真 bug）**：`status` 基线落盘后经 JSON round-trip，对象键从 `int` 变成 `string`，
