@@ -59,9 +59,13 @@ def _now():
 class ControlServer:
     """控制面句柄：start() 起线程并写 engine.json；stop() 收摊并清理。"""
 
-    def __init__(self, ctx, port=0, token=None):
+    def __init__(self, ctx, port=0, token=None, multi=False):
         self.ctx = ctx
         self.token = token or secrets.token_urlsafe(24)
+        # multi=True（--allow-multi）：**不抢** engine.json，改写到 engine.<pid>.json，
+        # 让正在运行的那个实例继续保持可发现（否则它内存里的 token 就再也取不回来了）。
+        self.multi = bool(multi)
+        self._state_file = None
         self.httpd = _ControlHTTPServer(("127.0.0.1", int(port)), _make_handler(self))
         self.port = int(self.httpd.server_address[1])
         self.thread = threading.Thread(target=self.httpd.serve_forever,
@@ -87,7 +91,7 @@ class ControlServer:
 
     # ---- engine.json（GUI/CLI 发现入口） -----------------------------------
     def state_path(self) -> Path:
-        return paths.engine_state_file()
+        return self._state_file or paths.engine_state_file()
 
     def state(self) -> dict:
         import hd2proxy
@@ -105,7 +109,8 @@ class ControlServer:
 
     def write_state(self):
         try:
-            p = self.state_path()
+            p = self._pick_state_path()
+            self._state_file = p
             p.parent.mkdir(parents=True, exist_ok=True)
             self._protect_existing_state(p)
             tmp = p.with_suffix(".json.tmp")
@@ -115,6 +120,29 @@ class ControlServer:
         except Exception as e:      # noqa: BLE001
             log("engine.json 写入失败: %r" % e)
 
+    def _live_other(self, p: Path):
+        """`p` 指向**另一个仍然活着**的引擎时返回 (pid, started_at)，否则 (0, "")。"""
+        try:
+            old = json.loads(p.read_text(encoding="utf-8"))
+            old_pid = int(old.get("pid") or 0)
+        except (OSError, ValueError, TypeError):
+            return 0, ""
+        if not old_pid or old_pid == os.getpid():
+            return 0, ""
+        from . import sysprobe
+        if not sysprobe.pid_alive(old_pid):
+            return 0, ""
+        return old_pid, str(old.get("started_at") or "")
+
+    def _pick_state_path(self) -> Path:
+        """正常写 `engine.json`；`--allow-multi` 且发现入口被别人占着时写 `engine.<pid>.json`。"""
+        p = paths.engine_state_file()
+        if not self.multi:
+            return p
+        if self._live_other(p)[0]:
+            return p.with_name("engine.%d.json" % os.getpid())
+        return p
+
     def _protect_existing_state(self, p: Path):
         """覆盖前看一眼旧状态文件：如果它指向**另一个仍然活着的引擎**，先备份再覆盖。
 
@@ -122,21 +150,15 @@ class ControlServer:
         实例覆盖，运行中引擎的随机 token 随之丢失、GUI/CLI 全部 401」——留个兜底：至少把
         旧文件留成 ``engine.json.bak`` 并在日志里说清楚，不至于无声丢失。
         """
-        try:
-            old = json.loads(p.read_text(encoding="utf-8"))
-            old_pid = int(old.get("pid") or 0)
-        except (OSError, ValueError, TypeError):
-            return
-        if not old_pid or old_pid == os.getpid():
-            return
-        from . import sysprobe
-        if not sysprobe.pid_alive(old_pid):
+        old_pid, old_started = self._live_other(p)
+        if not old_pid:
             return
         backup = p.with_suffix(".json.bak")
         try:
             p.replace(backup)
-            log("⚠ engine.json 原本指向仍在运行的引擎 pid=%d，已备份为 %s 后覆盖"
-                % (old_pid, backup.name))
+            log("⚠ engine.json 原本指向仍在运行的引擎 pid=%d（%s），已备份为 %s 后覆盖"
+                " —— 那个实例的控制面 token 只在内存里，覆盖后 GUI/CLI 会 401"
+                % (old_pid, old_started or "启动时间未知", backup.name), audit=True)
         except OSError as e:        # noqa: PERF203 - 备份失败不阻断启动
             log("⚠ engine.json 覆盖前备份失败（继续写入）：%r" % e)
 
@@ -367,7 +389,7 @@ def _toggle_capture(ctx, enabled: bool, directory=None) -> dict:
     return {"capture": {k: cap.get(k) for k in ("enabled", "dir", "paths", "req_paths")}}
 
 
-def start(ctx, port=0) -> ControlServer:
-    """起控制面并返回句柄（端口 0 = 随机端口）。"""
-    srv = ControlServer(ctx, port=port).start()
+def start(ctx, port=0, multi=False) -> ControlServer:
+    """起控制面并返回句柄（端口 0 = 随机端口）。`multi` 见 `ControlServer.__init__`。"""
+    srv = ControlServer(ctx, port=port, multi=multi).start()
     return srv

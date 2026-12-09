@@ -159,5 +159,10 @@ def engine_state_file() -> Path:
     return state_dir() / "engine.json"
 
 
+def instance_lock_file() -> Path:
+    """单实例锁（见 `engine/instancelock.py`）；锁由操作系统随进程释放，不会残留。"""
+    return state_dir() / "engine.lock"
+
+
 def capture_default_dir() -> Path:
     return state_dir() / "captures"

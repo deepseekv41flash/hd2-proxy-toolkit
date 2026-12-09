@@ -1037,6 +1037,8 @@ def build_parser():
                     help="-1=按 profile/默认 17897；0=不启控制面")
     ap.add_argument("--no-control", action="store_true", help="不启控制面")
     ap.add_argument("--no-auto-renew", action="store_true", help="关闭启动前自动续证")
+    ap.add_argument("--allow-multi", action="store_true",
+                    help="跳过单实例闸门（调试用：允许再起一个，且不抢 engine.json）")
     ap.add_argument("--allow-loopback", action="store_true",
                     help="允许回环监听（仅离线测试/自检用；游戏客户端会拒绝回环）")
     ap.add_argument("--verbose", action="store_true", help="逐条 REQ/RESP 日志")
@@ -1051,6 +1053,29 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     logutil.ensure_utf8_console()          # GBK 控制台打印 ⚠ 会崩进程
     a = build_parser().parse_args(argv)
+
+    # ---- 0. 单实例闸门（缺陷记录见 engine/instancelock.py）-------------------
+    # 顺序要紧：必须在**绑定任何端口之前**。第二个实例只要监听地址或控制面端口跟第一个不同，
+    # 就能起来，然后写 engine.json 把正在跑的那个实例的随机 token 顶掉 ⇒ GUI/CLI 全 401。
+    _inst_lock = None
+    if not a.allow_multi:
+        from . import instancelock as _inst
+        try:
+            _inst_lock = _inst.acquire()
+        except _inst.InstanceLockBusy as busy:
+            log("✗ 已有引擎实例在运行（pid=%s，启动于 %s）—— 同一时刻只允许一个引擎。"
+                % (busy.holder_pid or "?", busy.holder_started or "?"), audit=True)
+            try:
+                _st = json.loads(paths.engine_state_file().read_text(encoding="utf-8"))
+                log("  发现入口：%s（engine.json，pid=%s）"
+                    % (_st.get("url") or ("http://127.0.0.1:%s" % _st.get("port")),
+                       _st.get("pid")), audit=True)
+            except Exception:                     # noqa: BLE001 - 读不到就不说，别盖住主因
+                pass
+            log("  停掉旧的：hd2proxy shutdown   ·   调试要同时跑两个：--allow-multi", audit=True)
+            return 4
+        import atexit
+        atexit.register(_inst_lock.release)
 
     # ---- 1. 读配置：旧 config.json 打底；有 profile 则用 profile 覆盖 ----------
     cfg = {}
@@ -1326,7 +1351,8 @@ def main(argv=None):
                         "active_hooks": active, "warnings": new_spec.warnings}
 
             ctx.reload_cb = _reload_profile
-            ctx.control = _control.start(ctx, port=control_port)
+            ctx.control = _control.start(ctx, port=control_port,
+                                         multi=bool(a.allow_multi))
             log("控制面 http://127.0.0.1:%d （token 在 %s）"
                 % (ctx.control.port, paths.engine_state_file()), audit=True)
         except Exception as e:

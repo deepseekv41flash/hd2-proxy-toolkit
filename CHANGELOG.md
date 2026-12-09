@@ -20,7 +20,7 @@
   - `REARM`：补弹行按设计不单独出卡（有文案也不出），由打击行的 `+0xC8` 补弹链带进局内战备栏。
   - 因此表里只有 5 条 `inject: true`；等后续 build 补上文案，把对应行改成 `true` 即可。
 - **新增**：`engine/unreleased.py`（读表 / 展开 / 摘要）、`data/catalogs/unreleased_stratagems.json`、
-  `tests/unit/test_unreleased.py`（19 条）、`test_sync_release_area.py`（7 条）。
+  `tests/unit/test_unreleased.py`（19 条）、`test_sync_release_area.py`（7 条）、`test_instance_lock.py`（10 条）。
 - **改**：`engine/config.py`（`unlock_unreleased` 校验 + unlock_all 分支接线）、
   `engine/unlock_all.py`（`inject_inventory` 增加 `extra` 参数）、`hooks/inventory.py`（透传）。
   两个既有单测显式关掉补录，避免 `added` 随数据表漂移。
@@ -29,6 +29,23 @@
   旧的提示语会误导成「GUI 还开着」）。现在整目录改名失败时退回**逐子项换位**，
   事务语义不变（先完整解包并校验 → 换位 → 失败可回滚），`current/` 的内容照样换干净。
   新增 `tests/unit/test_sync_release_area.py`（7 条：换位/保留旧档/回滚/兜底/幂等/无 exe 拒绝）。
+- **修（单实例闸门，真 bug）**：从前没有任何机制保证「一台机器只有一个引擎」，而
+  「第二个实例绑不上端口」这个隐含假设**不成立** —— 监听地址是 `(ip, port)`、控制面端口
+  又能由 profile/CLI 改，换网卡 / `--listen-ip` / `--control-port` 都能让第二个实例正常起来。
+  它一起来就写 `engine.json`，把正在运行实例的**随机 token 顶掉**（token 只在内存里，
+  拿不回来）⇒ GUI/CLI 全部 401、GUI 显示异常还可能诱导用户再起一个（2026-11-20 现场：
+  pid 15656 的状态文件被 pid 35152 覆盖）。
+  - 新增 `engine/instancelock.py`：状态目录 `engine.lock` 上加**进程级锁**
+    （Windows `msvcrt.locking` / POSIX `flock`），在**绑定任何端口之前**获取；
+    拿不到就以退出码 **4** 拒绝启动，并打印占用者 pid/启动时间与两条出路
+    （`hd2proxy shutdown` / `--allow-multi`）。锁随进程消失自动释放，**不会留残留锁文件**。
+  - 锁字节加在 `+4096`，信息写文件头 —— Windows 字节锁会把被锁字节的**读**也挡掉，
+    锁在信息区上就永远读不出「谁的锁」（调试时实测到）。
+  - `--allow-multi`（调试用）：跳过闸门，且**不抢** `engine.json`，改写
+    `engine.<pid>.json`，让正在运行的实例继续可发现。
+  - 覆盖既有 `engine.json` 时的日志补上「token 会丢、会导致 401」的后果说明。
+  - 新增 `tests/unit/test_instance_lock.py`（10 条：跨进程互斥 / 释放后重获 /
+    持有者信息可读 / 进程死亡自动放锁 / `--allow-multi` 不抢发现入口 / 损坏状态文件容错 / CLI 参数）。
 - 规则：新能力动 `X.Y.Z`：`0.13.0-alpha.2` → **`0.14.0-alpha.1`**（待签字后再发）。
 
 ## v0.13.0-alpha.2（2026-12-09）— 修：`status` 基线重启后误报「新星」/ 报告措辞
