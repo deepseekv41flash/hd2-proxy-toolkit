@@ -174,6 +174,41 @@ def _matches_zip(cur, zip_path) -> bool:
             return False
     return True
 
+def _swap_children(cur, tmp, old):
+    """父目录改名失败时的兜底：**逐个子项**换位，事务语义不变。
+
+    2026-12-09 实测过这种"伪锁"：没有任何 GUI/引擎进程、443 空闲、`hd2proxy` 子目录也能改名，
+    但 `os.replace(area/current, old)` 仍然 `PermissionError(13)`（`current` 被某个进程当成
+    工作目录，或存在目录级句柄）。此时按子项换位照样能把内容换掉，而 `current` 本身不动。
+
+    返回 `[(target, backup)]`；中途失败会就地回滚再抛，`cur` 保持原样。
+    """
+    old.mkdir(parents=True, exist_ok=True)
+    moved = []
+    try:
+        for child in sorted(tmp.iterdir()):
+            target = cur / child.name
+            backup = None
+            if target.exists():
+                backup = old / child.name
+                os.replace(target, backup)
+            os.replace(child, target)
+            moved.append((target, backup))
+    except OSError:
+        for target, backup in reversed(moved):
+            try:
+                os.replace(target, tmp / target.name)
+            except OSError:
+                pass
+            if backup is not None:
+                try:
+                    os.replace(backup, target)
+                except OSError:
+                    pass
+        raise
+    return moved
+
+
 def extract(area, zip_path):
     """解包到 `current/`（**事务式**：先解到临时目录，再换位）。
 
@@ -182,6 +217,8 @@ def extract(area, zip_path):
     `current/` 被删掉一半（`data/` 全没了、exe 因被锁反而留下），现场变成"能启动但功能残缺"。
     新做法：临时目录**完整**解包并校验通过 → 把旧 `current` 改名留档 → 临时目录改名成 `current`
     → 最后才删旧档。任何一步失败都不会破坏可用的 `current`。
+
+    整目录改名失败时退回 :func:`_swap_children`（逐子项换位）—— 见该函数的"伪锁"说明。
     """
     import os
     import time
@@ -205,12 +242,18 @@ def extract(area, zip_path):
     if cur.exists():
         old = area / (".current.old-%s" % time.strftime("%Y%m%d-%H%M%S"))
         try:
-            os.replace(cur, old)          # 目录改名：有文件被占用时会失败（这正是我们要的信号）
-        except OSError as e:
+            os.replace(cur, old)          # 首选：整目录换位
+        except OSError:
+            try:
+                _swap_children(cur, tmp, old)   # 兜底：父目录被占用也能换内容
+            except OSError as e:
+                shutil.rmtree(tmp, ignore_errors=True)
+                raise SystemExit(
+                    "无法替换 current/（可能有 GUI/引擎正在运行占用文件）：%r\n"
+                    "已中止，current/ 未改动。请先关闭 GUI 与引擎再同步。" % (e,))
             shutil.rmtree(tmp, ignore_errors=True)
-            raise SystemExit(
-                "无法替换 current/（可能有 GUI/引擎正在运行占用文件）：%r\n"
-                "已中止，current/ 未改动。请先关闭 GUI 与引擎再同步。" % (e,))
+            shutil.rmtree(old, ignore_errors=True)
+            return cur, list(cur.rglob("*.exe"))
     try:
         os.replace(tmp, cur)
     except OSError:

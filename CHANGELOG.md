@@ -20,10 +20,15 @@
   - `REARM`：补弹行按设计不单独出卡（有文案也不出），由打击行的 `+0xC8` 补弹链带进局内战备栏。
   - 因此表里只有 5 条 `inject: true`；等后续 build 补上文案，把对应行改成 `true` 即可。
 - **新增**：`engine/unreleased.py`（读表 / 展开 / 摘要）、`data/catalogs/unreleased_stratagems.json`、
-  `tests/unit/test_unreleased.py`（19 条）。
+  `tests/unit/test_unreleased.py`（19 条）、`test_sync_release_area.py`（7 条）。
 - **改**：`engine/config.py`（`unlock_unreleased` 校验 + unlock_all 分支接线）、
   `engine/unlock_all.py`（`inject_inventory` 增加 `extra` 参数）、`hooks/inventory.py`（透传）。
   两个既有单测显式关掉补录，避免 `added` 随数据表漂移。
+- **修（换包伪锁）**：`tools/sync_release_area.py` 整目录改名在**没有任何进程占用**时也会
+  `PermissionError(13)`（实测 `hd2proxy` 子目录能改名、`current` 本身不能：目录级伪锁，
+  旧的提示语会误导成「GUI 还开着」）。现在整目录改名失败时退回**逐子项换位**，
+  事务语义不变（先完整解包并校验 → 换位 → 失败可回滚），`current/` 的内容照样换干净。
+  新增 `tests/unit/test_sync_release_area.py`（7 条：换位/保留旧档/回滚/兜底/幂等/无 exe 拒绝）。
 - 规则：新能力动 `X.Y.Z`：`0.13.0-alpha.2` → **`0.14.0-alpha.1`**（待签字后再发）。
 
 ## v0.13.0-alpha.2（2026-12-09）— 修：`status` 基线重启后误报「新星」/ 报告措辞
