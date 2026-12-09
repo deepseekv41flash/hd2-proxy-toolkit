@@ -149,6 +149,31 @@ def check_sums(zip_path: Path, sums_path: Path):
     return digest
 
 
+def _matches_zip(cur, zip_path) -> bool:
+    """`current/` 是否已经与 zip **逐文件一致**（一致就跳过解包，连目录都不碰）。
+
+    为什么需要（2026-12-09）：本机 GUI/游戏或资源管理器会持有 `current/` 里的句柄，
+    目录改名可能被拒；但那种情况下内容往往已经是最新的（上一次同步就是同一份资产）。
+    先做逐文件校验，一致就直接返回 ⇒ 同步变成幂等的，不会因为"没必要的替换"失败。
+    """
+    if not cur.is_dir():
+        return False
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            want = {n: zf.read(n) for n in zf.namelist() if not n.endswith("/")}
+    except Exception:
+        return False
+    have = {p.relative_to(cur).as_posix(): p for p in cur.rglob("*") if p.is_file()}
+    if set(have) != set(want):
+        return False
+    for name, blob in want.items():
+        try:
+            if have[name].read_bytes() != blob:
+                return False
+        except OSError:
+            return False
+    return True
+
 def extract(area, zip_path):
     """解包到 `current/`（**事务式**：先解到临时目录，再换位）。
 
@@ -162,6 +187,9 @@ def extract(area, zip_path):
     import time
 
     cur = area / "current"
+    if _matches_zip(cur, zip_path):
+        print("  current/ 已与 zip 逐文件一致，跳过解包（幂等）")
+        return cur, list(cur.rglob("*.exe"))
     tmp = area / (".current.tmp-%d" % os.getpid())
     if tmp.exists():
         shutil.rmtree(tmp, ignore_errors=True)
