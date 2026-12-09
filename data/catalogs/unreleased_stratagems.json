@@ -1,74 +1,103 @@
 {
-  "version": 1,
+  "version": 2,
   "build": "26926980",
-  "note": "服务端目录补录表：只描述「服务端 items 目录里没有、客户端战备行却已存在」的内容。展开方式 = 克隆同族已存在的 cat10 行、把 itemId 与 mixId 都改成新 id（见 hooks/items.py）。inject=false 的条目注入也不会出卡，原因写在 why 里，留作后续 build 的观察点。",
+  "note": "服务端目录补录表：只描述「服务端 items 目录里没有、客户端战备行却已存在」的内容。展开方式 = 克隆同族已存在的 cat10 行、把 itemId 与 mixId 都改成新 id（见 hooks/items.py）。**注意：目录里有行 ≠ 军械库出卡**，出卡门槛在客户端战备行的 +0x80，见 clientGate。",
   "source": "generated_stratagem_settings.dl_bin g1（整组 = BUZZARD）+ locid-strings-us-full.json",
+  "clientGate": {
+    "note": "出卡门槛在**客户端战备行**，不在服务端目录。以下是本仓工具复核（+0x80 / +0x18）与内核线实机实测（标题 / 图标）合并后的结论。",
+    "selectable": {
+      "offset": "+0x80",
+      "cardsNeed": 3,
+      "note": "3 = 玩家可选战备；1 = 不可选（补弹、补给、未使用行都是 1）。本仓 tools/stratagem_rows.py 复核：5 条出卡行全为 3，SMOKE/GAS/500 与 REARM 全为 1。同一轮内把 500 改成 3 后立刻出卡、只改 +0x18 则不出卡（内核线实测）⇒ 出卡只跟本字段相关，与目录条数/注入顺序无关。"
+    },
+    "variantGroupId": {
+      "offset": "+0x18",
+      "note": "三条缺失行共用 0xE5228127（该值全表仅 4 行共用，含已上架的 EAGLE. AIRSTRIKE）。看起来是变体分组 id；单改它不出卡（内核线实测）。"
+    },
+    "title": {
+      "offset": "+0x28 / +0x2C / +0x30",
+      "note": "只决定**显示什么**：三个 locid 都解析不出时卡片仍然出现，只是标题/描述空白（内核线实测：借用 EAGLE 的 locid 写入回读正确，但不出卡 ⇒ 文案不是门槛）。⚠ 我司早期把「缺文案」当成不出卡的原因，已证伪。"
+    },
+    "icon": {
+      "offset": "+0xB0",
+      "note": "u64 包 id，决定卡面图标；三条缺失行从兄弟变体抄来时没改，会串成 GUNPODS/WASP 的图标（内核线实测）。"
+    }
+  },
   "families": [
     {
       "key": "buzzard",
       "name": "BUZZARD",
       "template": 1238358532,
       "templateNote": "EAGLE. AIRSTRIKE 的 cat10 行（parentId 2474408748 / tags×4）",
-      "note": "空袭家族。8 条打击 + 1 条补弹行。卡片标题来自客户端战备行的 +0x28 显示名 locid；本 build 只有 5 条有文案。",
+      "note": "空袭家族。8 条打击 + 1 条补弹行。inject=true 的判据 = 客户端行 +0x80 已为 3（注入即出卡）；inject=false = 目录注入也不出卡，需先改客户端行。",
       "members": [
         {
           "itemId": 843717858,
           "gameRow": "BOMBER. CARPET (NAPALM)",
           "title": "BUZZARD NAPALM BARRAGE",
+          "clientRow": {"selectable": 3, "variantGroupId": "0x903CB004"},
           "inject": true
         },
         {
           "itemId": 4092289539,
           "gameRow": "BOMBER. CARPET (BOMB)",
           "title": "BUZZARD 200KG BOMBING RUN",
+          "clientRow": {"selectable": 3, "variantGroupId": "0x1E4297C9"},
           "inject": true
         },
         {
           "itemId": 2428534546,
           "gameRow": "BOMBER. NUKE",
           "title": "BUZZARD MINI-NUKE STRIKE",
+          "clientRow": {"selectable": 3, "variantGroupId": "0x51AB87E5"},
           "inject": true
         },
         {
           "itemId": 4057060964,
           "gameRow": "BOMBER. GUNPODS",
           "title": "BUZZARD HEAVY STRAFING RUN",
+          "clientRow": {"selectable": 3, "variantGroupId": "0x7E28012E"},
           "inject": true
         },
         {
           "itemId": 1595311067,
           "gameRow": "BOMBER. CARPET (WASP)",
           "title": "BUZZARD PURSUIT MISSILE STRIKE",
+          "clientRow": {"selectable": 3, "variantGroupId": "0x6573C9D5"},
           "inject": true
         },
         {
           "itemId": 1790243961,
           "gameRow": "BOMBER. CARPET (SMOKE)",
           "title": null,
+          "clientRow": {"selectable": 1, "variantGroupId": "0xE5228127"},
           "inject": false,
-          "why": "本 build 的战备行 +0x28/+0x2C/+0x30 三处文本 locid 全为空，客户端无标题可选、不渲染卡片"
+          "why": "客户端行 +0x80 = 1（不可选）⇒ 目录注入后仍不出卡。这是**客户端门槛**，服务端无解：必须先把该行 +0x80 改成 3（并顺带补 +0x28/+0x2C/+0x30 文案与 +0xB0 图标），能力在内存/数据表线。"
         },
         {
           "itemId": 3281702796,
           "gameRow": "BOMBER. CARPET (GAS)",
           "title": null,
+          "clientRow": {"selectable": 1, "variantGroupId": "0xE5228127"},
           "inject": false,
-          "why": "同上（三处文本字段全空）"
+          "why": "同上：客户端行 +0x80 = 1，注入不出卡；需客户端改 +0x80（+ 文案 + 图标）后才能进本表。"
         },
         {
           "itemId": 363224733,
           "gameRow": "BOMBER. CARPET (500)",
           "title": null,
+          "clientRow": {"selectable": 1, "variantGroupId": "0xE5228127"},
           "inject": false,
-          "why": "同上（三处文本字段全空）"
+          "why": "同上：客户端行 +0x80 = 1，注入不出卡；需客户端改 +0x80（+ 文案 + 图标）后才能进本表。"
         },
         {
           "itemId": 2218957487,
           "gameRow": "BOMBER. REARM",
           "title": "BUZZARD REARM",
           "template": 3837064536,
+          "clientRow": {"selectable": 1, "variantGroupId": null},
           "inject": false,
-          "why": "补弹行按设计不单独出卡（有文案也不出）；由打击行的 +0xC8 补弹链带进局内战备栏，不需要目录行"
+          "why": "补弹行按设计不可选（+0x80 = 1，与 EAGLE. REARM / RESUPPLY 同值），不单独出卡；它由打击行的 +0xC8 补弹链带进局内战备栏，不需要目录行。"
         }
       ]
     }

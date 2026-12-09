@@ -14,11 +14,17 @@
   显式给了 `items.add` 时**以显式配置为准**，不叠加。
 - **实机证据（2026-12-09，build 26926980）**：9 条目录行 + 9 行库存全部注入成功
   （`ITEMS REWRITE +9 entries` / `INV REWRITE +9 -0 行`），军械库 OFFENSIVE **22 → 27**，出 5 张卡。
-  没出的 4 条各有硬原因，已写进数据表：
-  - `SMOKE` / `GAS` / `500`：战备行 `+0x28`/`+0x2C`/`+0x30` 三处文本 locid **全空**，
-    本 build 的 locid 表里也搜不到（全库 64 条含 `Buzzard` 的串里没有它们）⇒ 客户端无标题可选、不渲染卡片。
-  - `REARM`：补弹行按设计不单独出卡（有文案也不出），由打击行的 `+0xC8` 补弹链带进局内战备栏。
-  - 因此表里只有 5 条 `inject: true`；等后续 build 补上文案，把对应行改成 `true` 即可。
+  没出的 4 条原因如下（内核线同日实测定死，含一条**对我方早期说法的更正**）：
+  - **出卡门槛在客户端战备行的 `+0x80`**（3 = 玩家可选，1 = 不可选）。`SMOKE` / `GAS` / `500`
+    该字段仍是 **1**（与 `EAGLE. REARM` / `RESUPPLY` 同值）⇒ **无论目录注入多少条都不出卡**。
+    内核线把其中一条 1→3 后立刻出卡；同一轮只改 `+0x18` 则不出卡。
+  - **文案不是门槛（更正）**：`+0x28/+0x2C/+0x30` 全空时卡片**仍然出现**，只是标题/描述空白；
+    借用 EAGLE 的 locid 写入回读正确但不出卡。⚠ 本版本早期把「缺文案」写成不出卡的原因，已证伪并更正。
+  - `+0x18` 是变体分组 id（三条缺失行共用 `0xE5228127`），单改不出卡；`+0xB0` 是图标包 id（u64），
+    三条从兄弟变体抄来时没改，会串图标。
+  - `REARM`：补弹行按设计 `+0x80 = 1`，不单独出卡，由打击行的 `+0xC8` 补弹链带进局内战备栏。
+  - 因此表里 `inject` 的判据改成「客户端 `+0x80` 是否已为 3」：本 build 只有 5 条满足。
+    数据表新增 `clientGate` 段与每条的 `clientRow.selectable`，把门槛与坐标固化下来，避免重复试。
 - **新增**：`engine/unreleased.py`（读表 / 展开 / 摘要）、`data/catalogs/unreleased_stratagems.json`、
   `tests/unit/test_unreleased.py`（19 条）、`test_sync_release_area.py`（7 条）、`test_instance_lock.py`（10 条）。
 - **改**：`engine/config.py`（`unlock_unreleased` 校验 + unlock_all 分支接线）、
