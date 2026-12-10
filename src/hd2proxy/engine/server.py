@@ -607,6 +607,22 @@ class Proxy:
                 up.close()
                 rhead, _, rbody = resp.partition(b"\r\n\r\n")
                 rfirst, rhdrs = httpio.parse_headers(rhead)
+                # 上游非 2xx 必须留痕。2026-12-11 事故：客户端报 HTTP 422，而引擎侧
+                # **一行证据都没有** —— 因为非 verbose 下只有 /Status 端点会打 STATUS 行，
+                # consume / Customize PUT / inventory 这些端点的 4xx/5xx 完全静默。
+                # 只记「方法 + 路径 + 状态码 + 大小」，**不记 body**（可能含账号数据）；
+                # 同一个 (状态码, 路径) 60 秒内只报一次，避免刷屏。
+                try:
+                    _parts = rfirst.split(" ")
+                    _up_status = int(_parts[1]) if len(_parts) >= 2 else 0
+                except (TypeError, ValueError):
+                    _up_status = 0
+                if _up_status >= 300:
+                    _clean_path = str(path or "").split("?", 1)[0]
+                    log_throttled("upstream-%d-%s" % (_up_status, _clean_path),
+                                  "UPSTREAM %s %s -> %d (%dB)"
+                                  % (_method or "?", _clean_path, _up_status, len(rbody)),
+                                  every=60)
                 client_close = "close" in (hdrs.get("connection", "") or "").lower()
                 dechunked = False
                 if "chunked" in rhdrs.get("transfer-encoding", "").lower():
