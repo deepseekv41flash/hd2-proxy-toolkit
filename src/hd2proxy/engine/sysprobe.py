@@ -814,3 +814,86 @@ def is_admin() -> bool:
         return os.geteuid() == 0                        # type: ignore[attr-defined]
     except AttributeError:
         return False
+
+
+# ---------------------------------------------------------------- 系统代理探测
+def system_proxy(host: str = "") -> dict:
+    """读当前用户的 WinINET 系统代理设置（只读），判断它会不会绕过 hosts。
+
+    为什么引擎要关心（2026-12-11 事故）：客户端一旦走系统代理，就把
+    ``CONNECT 目标域名:443`` 直接丢给代理软件，**不做本地 DNS/hosts 解析** ——
+    hosts 里那条重定向被整条绕过，mihomo/Clash 自己解析真 IP 直连官方服。
+    现象是：引擎 ``req=0``、游戏却报 HTTP 错误（422 是**真实服务器**给的），
+    而 GUI 上一切显示正常，用户完全无从判断。
+
+    返回 ``{enabled, server, override, would_bypass_hosts, reason}``；
+    ``would_bypass_hosts`` 只是在"系统代理开着且该域名不在绕过列表里"时为 True，
+    是**提醒**不是判决（PAC 脚本、代理软件自身规则都可能另有分流）。
+    """
+    out = {"enabled": False, "server": "", "override": "",
+           "would_bypass_hosts": False, "reason": ""}
+    if os.name != "nt":
+        out["reason"] = "非 Windows，未探测"
+        return out
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Internet Settings") as k:
+            def _get(name):
+                try:
+                    return str(winreg.QueryValueEx(k, name)[0] or "")
+                except OSError:
+                    return ""
+            try:
+                out["enabled"] = int(winreg.QueryValueEx(k, "ProxyEnable")[0] or 0) != 0
+            except (OSError, ValueError, TypeError):
+                out["enabled"] = False
+            out["server"] = _get("ProxyServer")
+            out["override"] = _get("ProxyOverride")
+            pac = _get("AutoConfigURL")
+    except Exception:                                   # noqa: BLE001 - 探测失败当没开
+        out["reason"] = "读取注册表失败"
+        return out
+    if pac:
+        out["reason"] = "使用 PAC 脚本（%s），实际分流由脚本决定" % pac[:60]
+        out["enabled"] = True
+        return out
+    if not out["enabled"] or not out["server"]:
+        return out
+    if host and _proxy_bypasses(host, out["override"]):
+        out["reason"] = "该域名在绕过列表里"
+        return out
+    out["would_bypass_hosts"] = True
+    out["reason"] = "系统代理开启且该域名不在绕过列表 ⇒ 客户端可能整体走代理，hosts 不生效"
+    return out
+
+
+def _proxy_bypasses(host: str, override: str) -> bool:
+    """``ProxyOverride`` 是否覆盖该主机（WinINET 语法：``;`` 分隔，支持 ``*`` 与 ``<local>``）。"""
+    host = (host or "").strip().lower().rstrip(".")
+    if not host:
+        return False
+    for raw in (override or "").split(";"):
+        item = raw.strip().lower().rstrip(".")
+        if not item:
+            continue
+        if item == "<local>":
+            if "." not in host:
+                return True
+            continue
+        if item.startswith("*."):
+            if host.endswith(item[1:]) or host == item[2:]:
+                return True
+            continue
+        if item.startswith("."):
+            if host.endswith(item) or host == item[1:]:
+                return True
+            continue
+        if "*" in item:
+            import fnmatch
+            if fnmatch.fnmatch(host, item):
+                return True
+            continue
+        if host == item:
+            return True
+    return False

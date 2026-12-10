@@ -62,6 +62,7 @@ class OverviewPage(Page):
         theme.button(row2, "打开日志", command=self._open_log).pack(side="left", padx=(0, 8))
         theme.button(row2, "系统自检", command=self._selfcheck).pack(side="left")
 
+        self._status_warnings = []
         self.hosts_lbl = tk.Label(self, text="hosts：检查中…", bg=theme.BG, fg=theme.DIM,
                                   font=theme.F_S, anchor="w")
         self.hosts_lbl.pack(fill="x", padx=22, pady=(0, 6))
@@ -111,6 +112,7 @@ class OverviewPage(Page):
 
     # ---- 状态刷新 ------------------------------------------------------
     def on_status(self, status):
+        self._status_warnings = list((status or {}).get("warnings") or [])
         if not status:
             self.card_engine[1].configure(text="未运行", fg=theme.MUTED)
             self.card_engine[2].configure(text="点「启动引擎」开始 · 关闭 GUI 不影响引擎")
@@ -210,7 +212,16 @@ class OverviewPage(Page):
         return bool(self.app.last_status)
 
     def _render_hosts_line(self, snapshot, evaluation):
-        """一行说清 hosts 现在指哪、以及"引擎没开就连不上"这个坑。"""
+        """一行说清 hosts 现在指哪、以及"引擎没开就连不上"这个坑。
+
+        2026-12-11 事故后加：**引擎自己的告警优先显示**。因为「证书未受信任」和
+        「系统代理绕过 hosts」这两种情况都会让 hosts 行看起来一切正常，而流量根本没进来 ——
+        用户只能看到游戏报 HTTP 错误，无从判断。
+        """
+        warns = getattr(self, "_status_warnings", None) or []
+        if warns:
+            self.hosts_lbl.configure(text="⚠ " + warns[0][:160], fg=theme.RED)
+            return
         h = (snapshot or {}).get("hosts") or {}
         state = h.get("state")
         running = self._engine_running()

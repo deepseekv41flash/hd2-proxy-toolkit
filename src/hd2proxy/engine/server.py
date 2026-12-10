@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 
 from . import (certs, content_watch, diagnostics, hosts as hosts_mod, httpio, logutil,
-                 model, paths, unlock_all, upstream)
+                 model, paths, sysprobe, unlock_all, upstream)
 from .active_save import ActiveSave
 from .hooks import achievements as achievements_hook
 from .hooks import capture, inventory, items, progression, stats as stats_hook, warinfo
@@ -947,6 +947,24 @@ def port_owner_report(port):
 
 
 
+def status_warnings(cert, sp, host="", listen_ip="") -> list:
+    """把「会让流量/握手悄悄失败」的原因汇成给人看的一句话列表。
+
+    这里只放**用户能采取动作**的项：
+      * 证书未受信任 → 点「安装 / 修复」重新导入 CA
+      * 系统代理开着且该域名不在绕过列表 → 客户端整体走代理，hosts 被绕过
+    """
+    warnings = list((cert or {}).get("warnings") or [])
+    sp = sp or {}
+    if sp.get("enabled") and sp.get("would_bypass_hosts", True):
+        warnings.append(
+            "检测到系统代理（%s）：客户端可能整体走代理、把 hosts 重定向整条绕过 ⇒ "
+            "流量不进本引擎，游戏会直连官方服。要么关掉系统代理，要么在代理软件里把 %s "
+            "映射到 %s。"
+            % (sp.get("server") or "?", host or "目标域名", listen_ip or "本机监听地址"))
+    return warnings
+
+
 def _capture_state(proxy) -> dict:
     """抓包状态快照（控制面 /status 用）：enabled/dir/paths。"""
     cap = {}
@@ -980,10 +998,31 @@ class EngineContext:
         self.control = None            # control.ControlServer
 
     # ---- 状态快照（/status） -------------------------------------------------
+    def _cert_with_trust(self) -> dict:
+        """证书状态 + **信任库结论**（带缓存，避免 0.6s 轮询里 spawn certutil）。
+
+        2026-12-11 事故：`/status` 一直用 `check_trust=False`，于是「CA 不在根存储」这条
+        警告永远进不了 GUI —— 用户看到的是「剩 48 小时」一片正常，实际游戏 TLS 全被拒。
+        现在按 60 秒 TTL 真查一次信任库，其余轮询复用上次结果。
+        """
+        from . import certs as _certs
+        now = time.time()
+        cached = getattr(self, "_trust_cache", None)
+        if cached is None or now - cached[0] > 60.0:
+            try:
+                info = _certs.cert_status(self.cert_dir, check_trust=True)
+            except Exception:                       # noqa: BLE001 - 查失败退化成"没查"
+                info = _certs.cert_status(self.cert_dir)
+            cached = (now, info)
+            self._trust_cache = cached
+        return dict(cached[1])
+
     def status(self) -> dict:
         import hd2proxy
-        from . import certs as _certs
         proxy = self.proxy
+        cert = self._cert_with_trust()
+        sp = sysprobe.system_proxy(self.host)
+        warnings = status_warnings(cert, sp, self.host, self.listen_ip)
         return {
             "version": hd2proxy.__version__,
             "pid": os.getpid(),
@@ -994,11 +1033,14 @@ class EngineContext:
             "crl_port": self.crl_port,
             "mode": "passthrough" if (proxy.spec.passthrough if proxy.spec is not None
                                       else self.mod.passthrough) else "rewrite",
+            "config_mode": "profile" if proxy.spec is not None else "legacy",
             "profile": self.profile_name,
             "profile_path": str(self.profile_path) if self.profile_path else None,
             "control_port": getattr(self.control, "port", None),
             "stats": dict(proxy.stats),
-            "cert": _certs.cert_status(self.cert_dir),
+            "cert": cert,
+            "system_proxy": sp,
+            "warnings": warnings,
             "planets": self.mod.target_planets(),
             "capture": _capture_state(proxy),
             "save": (proxy.save.status() if proxy.save is not None else None),
@@ -1288,7 +1330,9 @@ def main(argv=None):
                         listen_ip=listen_ip, port=port, crl_port=crl_port,
                         profile_path=profile_path, profile_name=profile_name)
     log("=" * 60)
-    log("hd2proxy engine  host=%s  listen=%s:%d  passthrough=%s  mode=%s"
+    # 这里的 mode 指**读配置的方式**（profile / legacy），与 /status 的 mode（改写 / 直通）
+    # 是两个维度 —— 同一个词两处含义不同，实机上把人绕晕过，所以改名叫 config。
+    log("hd2proxy engine  host=%s  listen=%s:%d  passthrough=%s  config=%s"
         % (host, listen_ip, port, mod.passthrough,
            "profile" if spec is not None else "legacy"), audit=True)
     # 启动自检：hosts 与当前监听 IP 不一致（缺失/被加速器注释/指向旧 IP）时**当场说清楚**，

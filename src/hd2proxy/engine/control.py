@@ -104,7 +104,10 @@ class ControlServer:
             # 实际生效的 CRL 端口：8080 可能被保留端口段挡住而自动换成了别的（见 certs.pick_crl_port），
             # 诊断页要以**这个**为准，不能拿 profile 里的旧值去判「端口空闲/冲突」。
             "crl_port": int(getattr(self.ctx, "crl_port", 0) or 0),
-            "started_at": _now(),
+            # 必须是**引擎真实启动时间**：以前这里取 _now()，于是每次 GET /state 都返回
+            # "刚刚启动"，用户看到 started_at 一直在变，误以为 GET 有副作用改了 engine.json
+            # （2026-12-11 内核线报告）。真正的落盘值在 start() 时写一次。
+            "started_at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(self.started_at)),
         }
 
     def write_state(self):
