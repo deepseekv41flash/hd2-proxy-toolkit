@@ -979,8 +979,10 @@ def status_warnings(cert, sp, host="", listen_ip="") -> list:
     sp = sp or {}
     if sp.get("enabled") and sp.get("would_bypass_hosts", True):
         warnings.append(
-            "检测到系统代理（%s）：客户端可能整体走代理、把 hosts 重定向整条绕过 ⇒ "
-            "流量不进本引擎，游戏会直连官方服。要么关掉系统代理，要么在代理软件里把 %s "
+            "检测到系统代理（%s）：**使用系统代理的客户端**会把主机名直接交给代理（CONNECT），"
+            "这类客户端不查本地 hosts —— 是否真被绕过取决于该客户端自己的 HTTP 栈"
+            "（实测 .NET/WinINET 会绕；HD2 客户端的 API 请求不绕）。"
+            "若出现『hosts 在位但引擎 stats.req=0』，再考虑关系统代理、或在代理软件里把 %s "
             "映射到 %s。"
             % (sp.get("server") or "?", host or "目标域名", listen_ip or "本机监听地址"))
     return warnings
@@ -1216,6 +1218,18 @@ def main(argv=None):
     # ---- 3. 证书：按需自动续期 + preflight -----------------------------------
     cert_dir = Path(a.cert_dir)
     cert_dir.mkdir(parents=True, exist_ok=True)
+    # 证书里写死的 CRL 端口**优先于配置**：Schannel 按 CDP 去取吊销列表，服务听在别处
+    # 就断握手（2026-12-12 实测：CDP 18080 / 服务 8080 → 游戏 Error 35，而引擎自检全绿）。
+    try:
+        _cdp_port = certs.crl_port_from_cert(cert_dir)
+    except Exception:                       # noqa: BLE001 - 解析失败不影响启动
+        _cdp_port = None
+    if _cdp_port and int(_cdp_port) != int(crl_port):
+        log("⚠ 证书的 CRL 分发点是 %d，配置写的是 %d —— 以证书为准"
+            "（否则客户端取不到 CRL，表现为 Error 35 / TLS REJECTED）"
+            % (int(_cdp_port), int(crl_port)), audit=True)
+        crl_port = int(_cdp_port)
+        cfg["crlPort"] = crl_port
     # CRL 端口先探一次：8080 可能落在系统保留段里（Hyper-V / WSL / Docker），bind 会直接给
     # WinError 10013。以前这个异常没人接，引擎当场崩掉（2026-11-27 有用户报障）。
     # 端口定了才签证书 —— 证书里的 CRL 分发点（CDP）必须等于**真正监听**的端口。

@@ -864,7 +864,8 @@ def system_proxy(host: str = "") -> dict:
         out["reason"] = "该域名在绕过列表里"
         return out
     out["would_bypass_hosts"] = True
-    out["reason"] = "系统代理开启且该域名不在绕过列表 ⇒ 客户端可能整体走代理，hosts 不生效"
+    out["reason"] = ("系统代理开启且该域名不在绕过列表 ⇒ 使用系统代理的客户端可能绕过 hosts"
+                     "（取决于其 HTTP 栈，不是必然）")
     return out
 
 

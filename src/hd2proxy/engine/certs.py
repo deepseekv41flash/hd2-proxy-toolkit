@@ -96,6 +96,36 @@ def _try_bind(port):
         s.close()
 
 
+def crl_port_from_cert(cert_dir) -> int | None:
+    """从现有叶子证书的 **CRL 分发点 URL** 里取端口（签发时写死的那个）。
+
+    为什么必须有这个函数（2026-12-12 实机事故）：
+    签发时若 8080 被占，会挑 18080 并把 **CDP 写死成 18080**；下一次启动 8080 空了，
+    运行时又按配置回到 8080 —— 服务与证书不一致，Schannel 按 CDP 去取吊销列表取不到，
+    **握手阶段直接断开**，客户端只报 `Error 35 / Status -1`。而引擎侧所有自检都不查吊销，
+    于是"全绿但游戏进不来"。所以启动时必须以**证书里写的端口**为准。
+
+    返回 None = 没有证书 / 没有 CDP / 解析失败。
+    """
+    import re as _re
+    p = Path(cert_dir) / "server.pem"
+    try:
+        cert = x509.load_pem_x509_certificate(p.read_bytes())
+    except Exception:                                   # noqa: BLE001 - 没有/坏了都算没有
+        return None
+    try:
+        ext = cert.extensions.get_extension_for_class(x509.CRLDistributionPoints)
+    except x509.ExtensionNotFound:
+        return None
+    for dp in ext.value:
+        for name in (dp.full_name or []):
+            url = str(getattr(name, "value", "") or "")
+            m = _re.match(r"^http://[^/:]+:(\d+)/", url)
+            if m:
+                return int(m.group(1))
+    return None
+
+
 def pick_crl_port(preferred=CDP_PORT_DEFAULT, fallbacks=CRL_PORT_FALLBACKS):
     """挑一个**能真正监听**的 CRL 端口：先试配置值，再试 18080/28080/38080/48080。
 
