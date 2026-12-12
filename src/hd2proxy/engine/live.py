@@ -20,13 +20,12 @@ from __future__ import annotations
 import gzip
 import http.client
 import json
-import socket
 import ssl
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import paths, upstream
+from . import paths, relay, upstream
 
 DEFAULT_HOST = "api.live.prod.thehelldiversgame.com"
 MAX_BYTES = 8 << 20
@@ -62,7 +61,7 @@ def https_get(host: str, path: str, *, ip: str | None = None,
     raw = None
     sock = None
     try:
-        raw = socket.create_connection((ip, 443), timeout=timeout)
+        raw = relay.connect(ip, 443, timeout=timeout)
         sock = ctx.wrap_socket(raw, server_hostname=host)
         req = ("GET %s HTTP/1.1\r\n"
                "Host: %s\r\n"
@@ -87,7 +86,7 @@ def https_get(host: str, path: str, *, ip: str | None = None,
             raise LiveError("响应不是合法 JSON（%s）：%r" % (path, e)) from None
     except LiveError:
         raise
-    except (OSError, ssl.SSLError, http.client.HTTPException) as e:
+    except (OSError, ssl.SSLError, http.client.HTTPException, relay.RelayError) as e:
         raise LiveError("请求 %s 失败：%r" % (path, e)) from None
     finally:
         for s in (sock, raw):

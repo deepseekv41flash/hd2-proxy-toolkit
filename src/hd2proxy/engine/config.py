@@ -31,6 +31,8 @@ DEFAULT_PROFILE = {
         "control_port": 17897,
         "passthrough": True,
         "verbose": False,
+        # 上游运输中转："" = 直连；"127.0.0.1:1080" = 经该 SOCKS5 出网（engine/relay.py）
+        "socks": "",
     },
     "cert": {"days": 2, "min_remaining_hours": 12, "auto_renew": True},
     "warinfo": {"settings_hash": {}, "planet_infos": []},
@@ -697,6 +699,7 @@ def to_engine_spec(profile: dict, catalog_doc=None) -> EngineSpec:
         control_port=_int(proxy.get("control_port"), 0) or 0,
         passthrough=bool(proxy.get("passthrough", True)),
         verbose=bool(proxy.get("verbose", False)),
+        socks=str(proxy.get("socks") or ""),
         cert_days=_int(cert.get("days"), 2) or 2,
         cert_min_remaining_hours=float(cert.get("min_remaining_hours", 12) or 0),
         cert_auto_renew=bool(cert.get("auto_renew", True)),

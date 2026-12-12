@@ -29,6 +29,8 @@ class Mod:
         self.port = int(cfg.get("port", 443))
         self.upstream_ip = cfg.get("upstreamIp") or None
         self.upstream_test = cfg.get("upstreamTest") or None   # "127.0.0.1:9099"，测试用明文上游
+        # 上游运输中转：None=直连；"127.0.0.1:1080"=经该 SOCKS5 出网（见 relay.py 的实测依据）
+        self.socks = cfg.get("socks") or None
         self.passthrough = bool(cfg.get("passthrough", False))
         self.allow_dev = bool(cfg.get("allowDevFlags", False))
         self.catalog = catalog
@@ -313,5 +315,4 @@ def rewrite_status(body, plan, spec=None):
         return body, 0
     # extra 也算"改动"，否则调用方会认为没东西可写、把原始 body 发回去（2026-10-27 踩过）
     return json.dumps(doc).encode(), added + extra
-
 

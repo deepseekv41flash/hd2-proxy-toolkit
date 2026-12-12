@@ -21,6 +21,8 @@ class EngineSpec:
     control_port: int = 0
     passthrough: bool = True
     verbose: bool = False
+    # 上游运输中转（SOCKS5）："" = 直连。见 engine/relay.py 的实测依据与写法。
+    socks: str = ""
 
     # ---- 证书策略 ----------------------------------------------------------
     cert_days: int = 2
@@ -49,6 +51,7 @@ class EngineSpec:
             "host": self.host, "listen_ip": self.listen_ip, "port": self.port,
             "crl_port": self.crl_port, "control_port": self.control_port,
             "passthrough": self.passthrough, "verbose": self.verbose,
+            "socks": self.socks,
             "cert": {"days": self.cert_days,
                      "min_remaining_hours": self.cert_min_remaining_hours,
                      "auto_renew": self.cert_auto_renew},

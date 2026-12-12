@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 
 from . import (certs, content_watch, diagnostics, hosts as hosts_mod, httpio, logutil,
-                 model, paths, sysprobe, unlock_all, upstream)
+                 model, paths, relay, sysprobe, unlock_all, upstream)
 from .active_save import ActiveSave
 from .hooks import achievements as achievements_hook
 from .hooks import capture, inventory, items, progression, stats as stats_hook, warinfo
@@ -552,7 +552,8 @@ class Proxy:
                             audit=True)
                 try:
                     ip, port = upstream.upstream_addr(self.mod, self.mod.host)
-                    raw = socket.create_connection((ip, port), timeout=20)
+                    # 运输层可换（relay.py）：实测直连该端点 10.5 KB/s、经近端跳板 263 KB/s。
+                    raw = relay.connect(ip, port, timeout=20, spec=self.mod.socks)
                     if self.mod.upstream_test:
                         up = raw                     # 测试上游是明文 HTTP，不做 TLS
                     else:
@@ -1063,6 +1064,9 @@ class EngineContext:
             "stats": dict(proxy.stats),
             "cert": cert,
             "system_proxy": sp,
+            # 上游运输路线：direct / socks5://host:port / invalid(...)。配了中转看不到它，
+            # 等于「以为走了跳板其实没走」——2026-12-12 定因那轮踩过的正是这类信息缺口。
+            "route": relay.route_label(self.mod.socks),
             "warnings": warnings,
             "planets": self.mod.target_planets(),
             "capture": _capture_state(proxy),
@@ -1178,6 +1182,8 @@ def main(argv=None):
             cfg["crlPort"] = spec.crl_port
         cfg["passthrough"] = spec.passthrough
         cfg["verbose"] = spec.verbose
+        if getattr(spec, "socks", ""):
+            cfg["socks"] = spec.socks
         log("profile: %s (%s)" % (profile_name, profile_path), audit=True)
 
     if a.allow_loopback:
@@ -1296,6 +1302,16 @@ def main(argv=None):
     cfg["_meta"] = meta
 
     mod = Mod(cfg, catalog, meta)
+    # 运输路线必须**开跑就说**：配了中转却打出 direct，等于「以为走了跳板其实没走」。
+    # 写错则直接拒绝启动 —— 让它跑到「每个上游请求都失败」再查，代价大得多。
+    # 顺序：这条是纯配置检查，**放在证书预检之前**（更便宜，且证书预检可能触发续证动作）。
+    _route = relay.route_label(mod.socks)
+    if _route.startswith("invalid("):
+        log("PREFLIGHT FAIL: 上游运输配置写错 —— %s" % _route)
+        log("拒绝启动（改 config/profile 的 socks，或把它清空走直连）")
+        return 2
+    if _route != "direct":
+        log("上游运输：经 SOCKS5 中转 %s" % _route.split("://", 1)[-1], audit=True)
     problems = certs.preflight(host, cert_dir, mod.skipped)
     if problems:
         for p in problems:
