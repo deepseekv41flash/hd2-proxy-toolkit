@@ -474,6 +474,11 @@ class Proxy:
                     path, body, hdrs,
                     method=first.split(" ")[0] if " " in first else "",
                     spec=self._capture_spec())
+                # 签名研究专用的头部落盘（默认关闭，见 hooks/capture.capture_request_head）
+                capture.capture_request_head(
+                    path, head, body,
+                    method=first.split(" ")[0] if " " in first else "",
+                    spec=self._capture_spec())
                 # DSH-REPLAY-CUSTOMIZE-V1：Customize PUT 的①头指纹（只进日志、不含原值）
                 # ②完整请求（含签名头的 head + body）只进内存，供显式重放。
                 _rq_method = first.split(" ")[0] if " " in first else ""
