@@ -63,10 +63,16 @@ def free_port() -> int:
 
 
 class _Upstream:
-    """假上游：Status 返回 gzip JSON，其它返回 {"id":801}。"""
+    """假上游：Status 返回 gzip JSON，其它返回 {"id":801}。
 
-    def __init__(self, port):
+    `keepalive=True` 时改成 HTTP/1.1 保持连接（并统计**接受了几条 TCP 连接**），
+    用来验证上游连接复用真的生效：N 个客户端请求应当只占用 1 条上游连接。
+    """
+
+    def __init__(self, port, keepalive=False):
         self.port = port
+        self.keepalive = keepalive
+        self.conn_count = 0               # 假上游接受过的 TCP 连接数
         self.seen_headers = []            # v0.7.0：记录上游收到的请求头（验身份头盖章）
         self.seen_puts = []               # DSH-WRITE-CUSTOMIZE-V1：记录上游收到的 PUT(路径,body,头)
         doc = STATUS_DOC
@@ -75,6 +81,17 @@ class _Upstream:
         puts = self.seen_puts
 
         class H(BaseHTTPRequestHandler):
+            if keepalive:
+                protocol_version = "HTTP/1.1"
+
+            def send_header(self, keyword, value):
+                # keepalive 模式下把这些处理器里写死的 `Connection: close` 吞掉，
+                # 否则 HTTP/1.1 也会被 base class 关掉连接，测不到复用。
+                if (keepalive and keyword.lower() == "connection"
+                        and value.lower() == "close"):
+                    return
+                BaseHTTPRequestHandler.send_header(self, keyword, value)
+
             def log_message(self, *a):
                 pass
 
@@ -181,7 +198,15 @@ class _Upstream:
                 self.end_headers()
                 self.wfile.write(body)
 
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", port), H)
+        counter = self
+
+        class _Srv(ThreadingHTTPServer):
+            def get_request(self):
+                req = super().get_request()
+                counter.conn_count += 1     # 每接受一条 TCP 连接就 +1（复用是否生效的证据）
+                return req
+
+        self.httpd = _Srv(("127.0.0.1", port), H)
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
 
     def __enter__(self):
@@ -754,6 +779,53 @@ def test_customize_put_disabled_forwards_original_body(tmp_path):
                      cert_dir, method="PUT")
             puts = [r for r in up.seen_puts if "Customize" in r[0]]
             assert puts and puts[-1][1] == original.encode(), "开关关闭时不许改动 body"
+            api(state_file, "/shutdown", method="POST", body={})
+            assert proc.wait(15) == 0
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+
+
+def test_upstream_keepalive_reuses_one_connection(tmp_path):
+    """★ 上游连接复用：N 个客户端请求只应占用 **1 条**上游 TCP 连接。
+
+    为什么值得一条端到端测试：登录是几十个串行小请求，每请求新建 TCP+TLS 在
+    275 ms RTT 下要 0.84 s，复用只要 0.27 s（2026-12-13 实测）。「复用没生效」
+    在功能上完全看不出来 —— 只是慢 —— 所以必须有个地方把连接数钉住。
+
+    假上游这条用 keepalive=True 起（HTTP/1.1 且不吐 Connection: close）。
+    """
+    state_file = tmp_path / "state" / "engine.json"
+    cert_dir = tmp_path / "certs"
+    certs.generate_session(cert_dir, host=HOST, days=1, force=True)
+    _write_hosts(tmp_path / "hosts")
+    _certutil_stub(tmp_path)
+
+    up_port, port, crl_port, ctl_port = (free_port() for _ in range(4))
+    profile_path = _make_profile(tmp_path, port=port, crl_port=crl_port,
+                                 control_port=ctl_port, content=False)
+    with _Upstream(up_port, keepalive=True) as up:
+        cfg_path = tmp_path / "legacy_cfg.json"
+        cfg_path.write_text(json.dumps({"host": HOST,
+                                        "upstreamTest": "127.0.0.1:%d" % up_port}),
+                            encoding="utf-8")
+        proc = start_engine(tmp_path, profile_path, cert_dir, port, ctl_port,
+                            extra_args=("--config", str(cfg_path)))
+        try:
+            wait_engine(state_file)
+            for _ in range(3):
+                head, body = tls_get(port, "/api/WarSeason/current/WarId", cert_dir)
+                assert " 200 " in head, head
+                assert body == b'{"id": 801}', body
+            st = api(state_file, "/status")
+            assert st["stats"]["up_new"] == 1, st["stats"]
+            assert st["stats"]["up_reuse"] == 2, st["stats"]
+            assert up.conn_count == 1, (
+                "3 个客户端请求占了 %d 条上游连接（复用没生效）" % up.conn_count)
             api(state_file, "/shutdown", method="POST", body={})
             assert proc.wait(15) == 0
         finally:

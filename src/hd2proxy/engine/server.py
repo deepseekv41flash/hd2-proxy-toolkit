@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 
 from . import (certs, content_watch, diagnostics, hosts as hosts_mod, httpio, logutil,
-                 model, paths, relay, sysprobe, unlock_all, upstream)
+                 model, paths, relay, sysprobe, unlock_all, upconn, upstream)
 from .active_save import ActiveSave
 from .hooks import achievements as achievements_hook
 from .hooks import capture, inventory, items, progression, stats as stats_hook, warinfo
@@ -194,7 +194,13 @@ class Proxy:
         self.ctx.set_servername_callback(self.on_sni)
         # 用于拒绝非白名单 SNI：一个没装证书的上下文，握手会自然失败（不发 alert 之外的任何东西）
         self.empty_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        self.stats = {"tls": 0, "req": 0, "deny": 0, "rewrite": 0}
+        self.stats = {"tls": 0, "req": 0, "deny": 0, "rewrite": 0,
+                      # 上游连接复用计数：up_new=新建、up_reuse=复用。
+                      # 这两个数一眼就能回答「keep-alive 到底有没有生效」。
+                      "up_new": 0, "up_reuse": 0}
+        # 上游空闲连接池（engine/upconn.py）。None 表示本实例不复用——
+        # 但默认开着：2026-12-13 实测每请求建连 0.84 s vs 复用 0.27 s。
+        self._up_pool = upconn.Pool()
         # v0.10.1-alpha.5：战团条目缓存的「上次报过的条数」（避免每个 SeasonPass 请求都刷日志）
         self._warbond_seen = 0
         # 运行时 items 目录落盘的 sha256（同内容不重复落；引擎重启后重新落一份）
@@ -409,6 +415,70 @@ class Proxy:
                 plain, _ = httpio.maybe_gunzip(body, hdrs)
                 save.record_purchase(plain, kind, request_body=reqbody)
 
+    # ---- 上游连接（keep-alive）：见 engine/upconn.py 里的实测依据 ------------------
+    def _upstream_key(self):
+        """池化 key。**故意不含解析出来的 IP**：GSLB 每 30–90 s 换答案，
+        但已建立的连接连着哪个后端都一样能用（2026-12-13 实测四个后端同速）。
+        带上 IP 会让复用永远落空。也用不到端口解析，所以**不触发 DoH**。
+        """
+        return (self.mod.host, self.mod.upstream_test or "", self.mod.socks or "")
+
+    def _upstream_target(self):
+        """(ip, port)。**只在需要新建连接时调用** —— 复用连接时连 DoH 都不必做。
+
+        这一点在坏时段尤其值钱：`upstream_addr` 每次要往 DoH 服务发一个 HTTPS 请求，
+        而它在「复用连接」的路径上完全用不着。
+        """
+        return upstream.upstream_addr(self.mod, self.mod.host)
+
+    def _open_upstream(self):
+        """新建一条上游连接（TCP [+SOCKS 中转] [+TLS]）。"""
+        ip, port = self._upstream_target()
+        # 运输层可换（relay.py）：实测直连该端点 10.5 KB/s、经近端跳板 263 KB/s。
+        raw = relay.connect(ip, port, timeout=20, spec=self.mod.socks)
+        if self.mod.upstream_test:
+            return raw                      # 测试上游是明文 HTTP，不做 TLS
+        ctx = getattr(self, "_up_ctx", None)
+        if ctx is None:
+            # 每个请求都 create_default_context() 会把 CA 库重读一遍，没必要。
+            ctx = ssl.create_default_context()
+            self._up_ctx = ctx
+        return ctx.wrap_socket(raw, server_hostname=self.mod.host)
+
+    def _upstream_exchange(self, payload):
+        """在（可能复用的）上游连接上完成一次请求/响应，返回响应的原始字节。
+
+        keep-alive 的标准坑：借来的空闲连接可能已被服务器关掉，第一次收发会失败。
+        这时**只在复用连接上换一条新连接重试一次**；新连接再失败就是真失败，
+        不能继续重发 —— 否则 PUT/POST 可能被执行两次。
+        """
+        key = self._upstream_key()
+        up = self._up_pool.take(key)
+        reused = up is not None
+        if reused:
+            self.stats["up_reuse"] += 1
+        else:
+            up = self._open_upstream()
+            self.stats["up_new"] += 1
+        while True:
+            try:
+                up.settimeout(60)
+                up.sendall(payload)
+                resp, reusable = upconn.read_response(up)
+            except Exception:
+                upconn.close_quiet(up)
+                if reused:
+                    reused = False
+                    up = self._open_upstream()
+                    self.stats["up_new"] += 1
+                    continue
+                raise
+            if reusable:
+                self._up_pool.put(key, up)
+            else:
+                upconn.close_quiet(up)
+            return resp
+
     def on_sni(self, sslsock, servername, ctx):
         # 单域名白名单：别的 SNI 一律拒绝（不是开放代理）
         if servername != self.mod.host:
@@ -550,18 +620,6 @@ class Proxy:
                             % (_cp_reason,
                                (customize_put_hook.mix_of(_safe_json(_put_orig)) or "?")),
                             audit=True)
-                try:
-                    ip, port = upstream.upstream_addr(self.mod, self.mod.host)
-                    # 运输层可换（relay.py）：实测直连该端点 10.5 KB/s、经近端跳板 263 KB/s。
-                    raw = relay.connect(ip, port, timeout=20, spec=self.mod.socks)
-                    if self.mod.upstream_test:
-                        up = raw                     # 测试上游是明文 HTTP，不做 TLS
-                    else:
-                        up = ssl.create_default_context().wrap_socket(
-                            raw, server_hostname=self.mod.host)
-                except Exception as e:
-                    log("upstream error %r" % e)
-                    break
                 lines = [head.split(b"\r\n")[0]]
                 _conditional = (b"if-none-match:", b"if-modified-since:", b"if-match:",
                                 b"if-unmodified-since:", b"if-range:")
@@ -602,15 +660,14 @@ class Proxy:
                                       every=60)
                         body = _put_orig
                         _put_info = None
-                lines.append(b"Connection: close")
-                up.sendall(b"\r\n".join(lines) + b"\r\n\r\n" + body)
-                resp = b""
-                while True:
-                    c = up.recv(65536)
-                    if not c:
-                        break
-                    resp += c
-                up.close()
+                # 请求侧要**保持连接**（复用的前提）；响应侧能不能复用由 upconn 成帧后判断。
+                lines.append(b"Connection: keep-alive")
+                try:
+                    resp = self._upstream_exchange(
+                        b"\r\n".join(lines) + b"\r\n\r\n" + body)
+                except Exception as e:
+                    log("upstream error %r" % e)
+                    break
                 rhead, _, rbody = resp.partition(b"\r\n\r\n")
                 rfirst, rhdrs = httpio.parse_headers(rhead)
                 # 上游非 2xx 必须留痕。2026-12-11 事故：客户端报 HTTP 422，而引擎侧
